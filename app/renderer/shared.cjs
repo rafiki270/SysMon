@@ -97,10 +97,14 @@
   }
 
   // Among weekly windows the provider's overall bucket headlines; model-
-  // specific weekly sub-limits ("seven day sonnet", "… opus") are extras.
+  // specific weekly sub-limits ("seven day sonnet", "… opus", "… fable") are
+  // extras. Monthly buckets (e.g. Kimi month_total) outrank short 5h windows
+  // when no weekly bucket is reported.
   function weeklyTier(w) {
-    if (!isWeeklyWindow(w.label)) return 0;
-    return /sonnet|opus|haiku/i.test(String(w.label)) ? 1 : 2;
+    const label = String(w.label || '');
+    if (isWeeklyWindow(label)) return /sonnet|opus|haiku|fable/i.test(label) ? 2 : 3;
+    if (/month/i.test(label)) return 1;
+    return 0;
   }
 
   // Pick the primary window: the weekly quota always headlines; shorter
@@ -113,5 +117,48 @@
     return { primary: sorted[0], extras: sorted.slice(1) };
   }
 
-  return { clamp, colorFor, remainingColor, remaining, fmtCountdown, fmtUptime, fmtAgo, fmtGB, sparkPoints, dashFor, pct, boardStatus, isWeeklyWindow, weeklyTier, primaryWindow };
+  function isFiveHourWindow(label) {
+    return /\b5\s?h\b|five[\s_-]?hour/i.test(String(label || ''));
+  }
+
+  function isFableWindow(label) {
+    return /\bfable\b/i.test(String(label || ''));
+  }
+
+  // Promote secondary bars on the AI accounts screen:
+  //  - Any provider with a 5-hour window gets a dedicated 5h bar (preferring
+  //    the same model family as the primary window when several exist).
+  //  - Claude additionally promotes its Fable weekly window to its own bar.
+  // Remaining windows stay in `remainingExtras` without duplication.
+  function secondaryBars(vendor, primary, extras) {
+    const list = Array.isArray(extras) ? extras : [];
+    const bars = [];
+    const used = new Set();
+    const primaryFamily = primary && String(primary.label || '').includes('·')
+      ? String(primary.label).split('·')[0].trim().toLowerCase()
+      : null;
+
+    const fiveHourCandidates = list.filter((w) => isFiveHourWindow(w.label));
+    if (fiveHourCandidates.length) {
+      const chosen = (primaryFamily && fiveHourCandidates.find((w) => String(w.label || '').toLowerCase().startsWith(primaryFamily))) || fiveHourCandidates[0];
+      used.add(chosen);
+      const label = primaryFamily && String(chosen.label || '').toLowerCase().startsWith(primaryFamily)
+        ? `${String(primary.label).split('·')[0].trim()} · 5h`
+        : '5h';
+      bars.push({ key: '5h', label, window: chosen });
+    }
+
+    if (String(vendor || '').toLowerCase() === 'claude') {
+      const fable = list.find((w) => !used.has(w) && isFableWindow(w.label));
+      if (fable) {
+        used.add(fable);
+        bars.push({ key: 'fable', label: 'Fable', window: fable });
+      }
+    }
+
+    const remainingExtras = list.filter((w) => !used.has(w));
+    return { bars, remainingExtras };
+  }
+
+  return { clamp, colorFor, remainingColor, remaining, fmtCountdown, fmtUptime, fmtAgo, fmtGB, sparkPoints, dashFor, pct, boardStatus, isWeeklyWindow, weeklyTier, primaryWindow, isFiveHourWindow, isFableWindow, secondaryBars };
 });

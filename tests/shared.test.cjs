@@ -72,15 +72,22 @@ test('primaryWindow headlines the weekly quota over main/more-used short windows
   ]);
   assert.strictEqual(claude.primary.label, 'seven day');
   // Claude: the overall seven-day bucket headlines over model-specific
-  // weekly sub-limits, which stay visible as secondary details.
+  // weekly sub-limits (sonnet, opus, fable), which stay visible as secondary details.
   const claudeModels = F.primaryWindow([
     { label: 'five hour', used: 91, main: true },
     { label: 'seven day sonnet', used: 96 },
     { label: 'seven day opus', used: 70 },
+    { label: 'seven day fable', used: 80 },
     { label: 'seven day', used: 40 },
   ]);
   assert.strictEqual(claudeModels.primary.label, 'seven day');
-  assert.deepStrictEqual(claudeModels.extras.map((w) => w.label), ['seven day sonnet', 'seven day opus', 'five hour']);
+  assert.deepStrictEqual(claudeModels.extras.map((w) => w.label), ['seven day sonnet', 'seven day fable', 'seven day opus', 'five hour']);
+  // Monthly beats short 5h window when no weekly window is reported (e.g. Kimi).
+  const kimiMonthly = F.primaryWindow([
+    { label: '5h', used: 10 },
+    { label: 'month_total', used: 3 },
+  ]);
+  assert.strictEqual(kimiMonthly.primary.label, 'month_total');
   // Codex: weekly main beats a hypothetical hotter short reserve.
   const codex = F.primaryWindow([
     { label: 'Codex · 5h', used: 88 },
@@ -121,4 +128,38 @@ test('sparkPoints draws the GPU series from the same history', () => {
   const h = [{ cpu: 10, gpu: 0 }, { cpu: 10, gpu: 100 }, { cpu: 10, gpu: null }];
   assert.strictEqual(F.sparkPoints(h, 240, 56, 'gpu'), '0.0,55.0 240.0,3.0'); // null sample skipped
   assert.strictEqual(F.sparkPoints([{ cpu: 1 }, { cpu: 2 }], 240, 56, 'gpu'), ''); // no GPU data, no line
+});
+
+test('secondaryBars promotes 5h window for all providers and Fable for Claude', () => {
+  const claude = F.primaryWindow([
+    { label: 'seven day', used: 64, main: true },
+    { label: 'five hour', used: 20 },
+    { label: 'seven day fable', used: 67 },
+    { label: 'seven day sonnet', used: 40 },
+  ]);
+  const cSec = F.secondaryBars('Claude', claude.primary, claude.extras);
+  assert.deepStrictEqual(cSec.bars.map((b) => [b.key, b.label, b.window.used]), [
+    ['5h', '5h', 20],
+    ['fable', 'Fable', 67],
+  ]);
+  assert.deepStrictEqual(cSec.remainingExtras.map((w) => w.label), ['seven day sonnet']);
+
+  // Antigravity: picks the primary family's 5h window (Gemini · 5h), leaving 3p windows in extras.
+  const ag = F.primaryWindow([
+    { label: 'Gemini · weekly', used: 65, main: true },
+    { label: 'Claude & GPT · weekly', used: 75 },
+    { label: 'Claude & GPT · 5h', used: 50 },
+    { label: 'Gemini · 5h', used: 3 },
+  ]);
+  const agSec = F.secondaryBars('Antigravity', ag.primary, ag.extras);
+  assert.deepStrictEqual(agSec.bars.map((b) => [b.key, b.label, b.window.used]), [
+    ['5h', 'Gemini · 5h', 3],
+  ]);
+  assert.deepStrictEqual(agSec.remainingExtras.map((w) => w.label), ['Claude & GPT · weekly', 'Claude & GPT · 5h']);
+
+  // Weekly-only provider (e.g. Grok): no secondary bars.
+  const grok = F.primaryWindow([{ label: 'Grok · weekly', used: 25, main: true }]);
+  const gSec = F.secondaryBars('Grok', grok.primary, grok.extras);
+  assert.deepStrictEqual(gSec.bars, []);
+  assert.deepStrictEqual(gSec.remainingExtras, []);
 });

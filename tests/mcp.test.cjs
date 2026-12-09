@@ -103,7 +103,6 @@ function fixtureMonitor() {
       }
     : i === 1 ? { ...a, status: 'stale', sampledAt: now - 90000, lastSuccessAt: now - 90000, windows: [{ label: '5h', used: 12, limit: 100, unit: 'percent', resetsAt: null }] }
     : a);
-  monitor.state.ci = { status: 'live', sampledAt: now - 5000, scope: 'Open PRs authored by you with failing checks', jobs: [{ repo: 'o/r', number: 7, url: 'https://github.com/o/r/pull/7', title: 'Fix' }], truncated: false };
   monitor.state.machines[0].experimentalField = { nested: ['kept', 42] }; // unknown values must pass through
   monitor.state.machines[0].sessionToken = 'DECOY-SECRET'; // must never leave the app
   monitor.publish();
@@ -164,7 +163,7 @@ test('token resolution: env overrides, then platform userData names', () => {
   assert.strictEqual(dev, path.join(home, '.config', 'sysmon', 'mcp-token'));
 });
 
-test('SDK client initializes and lists exactly four read-only tools, no token in metadata', async () => {
+test('SDK client initializes and lists exactly three read-only tools, no token in metadata', async () => {
   const fx = await startFixture(fixtureMonitor());
   const client = await connectClient(fx.url, fx.token);
   try {
@@ -172,14 +171,15 @@ test('SDK client initializes and lists exactly four read-only tools, no token in
     assert.strictEqual(version.name, 'sysmon');
     assert.ok(version.version);
     const { tools } = await client.listTools();
-    assert.deepStrictEqual(tools.map((t) => t.name).sort(), ['get_accounts', 'get_ci', 'get_machines', 'get_stats']);
+    assert.deepStrictEqual(tools.map((t) => t.name).sort(), ['get_accounts', 'get_machines', 'get_stats']);
     for (const t of tools) {
       assert.strictEqual(t.annotations.readOnlyHint, true, `${t.name} must be read-only`);
       assert.strictEqual(t.annotations.destructiveHint, false);
     }
     const { resources } = await client.listResources();
     const uris = resources.map((r) => r.uri);
-    for (const u of ['sysmon://snapshot', 'sysmon://machines', 'sysmon://accounts', 'sysmon://ci']) assert.ok(uris.includes(u), `missing ${u}`);
+    for (const u of ['sysmon://snapshot', 'sysmon://machines', 'sysmon://accounts']) assert.ok(uris.includes(u), `missing ${u}`);
+    assert.ok(!uris.includes('sysmon://ci'), 'git/CI resource removed');
     const { resourceTemplates } = await client.listResourceTemplates();
     const templates = resourceTemplates.map((r) => r.uriTemplate);
     assert.ok(templates.includes('sysmon://machines/{id}'));
@@ -224,9 +224,6 @@ test('every tool call returns deep-equal live state including history, windows, 
     const byVendor = await client.callTool({ name: 'get_accounts', arguments: { vendor: 'kimi' } });
     assert.deepStrictEqual(byVendor.structuredContent.items, expected.accounts.filter((a) => a.vendor === 'Kimi'));
 
-    const ci = await client.callTool({ name: 'get_ci', arguments: {} });
-    assert.deepStrictEqual(ci.structuredContent, expected.ci);
-
     // Tools read the exact shared state: a mutation is visible immediately.
     monitor.machine('dictator').cpu = 99.9;
     const updated = await client.callTool({ name: 'get_machines', arguments: { id: 'dictator' } });
@@ -249,14 +246,12 @@ test('resources read deep-equal state; templates enumerate live ids; unknown ids
 
     const machine = await client.readResource({ uri: 'sysmon://machines/dictator' });
     assert.deepStrictEqual(JSON.parse(machine.contents[0].text), expected.machines.find((m) => m.id === 'dictator'));
-    const account = await client.readResource({ uri: 'sysmon://accounts/grok' });
-    assert.deepStrictEqual(JSON.parse(account.contents[0].text), expected.accounts.find((a) => a.id === 'grok'));
-    const ci = await client.readResource({ uri: 'sysmon://ci' });
-    assert.deepStrictEqual(JSON.parse(ci.contents[0].text), expected.ci);
+    const account = await client.readResource({ uri: 'sysmon://accounts/dictator-Grok' });
+    assert.deepStrictEqual(JSON.parse(account.contents[0].text), expected.accounts.find((a) => a.id === 'dictator-Grok'));
 
     const { resources } = await client.listResources();
-    for (const id of ['minis', 'dictator', 'umac', 'maxis', 'staging']) assert.ok(resources.some((r) => r.uri === `sysmon://machines/${id}`), 'template list enumerates machines');
-    assert.ok(resources.some((r) => r.uri === 'sysmon://accounts/dictator-Kimi'), 'template list enumerates accounts');
+    for (const id of ['minis', 'dictator', 'umac', 'maxis', 'liberator', 'rog', 'build1', 'staging']) assert.ok(resources.some((r) => r.uri === `sysmon://machines/${id}`), 'template list enumerates machines');
+    for (const id of ['dictator-Codex', 'dictator-Antigravity', 'dictator-Grok', 'dictator-Kimi', 'dictator-GLM', 'dictator-Muse']) assert.ok(resources.some((r) => r.uri === `sysmon://accounts/${id}`), 'template list enumerates accounts');
 
     await assert.rejects(client.readResource({ uri: 'sysmon://machines/nope' }), /Unknown machine id/);
     assert.ok(!JSON.stringify(snap).includes(fx.token));
@@ -485,10 +480,10 @@ test('stdio adapter: full lifecycle in every launch mode (direct, RunAsNode disp
             }),
           ]);
           const { tools } = await client.listTools();
-          assert.deepStrictEqual(tools.map((t) => t.name).sort(), ['get_accounts', 'get_ci', 'get_machines', 'get_stats']);
+          assert.deepStrictEqual(tools.map((t) => t.name).sort(), ['get_accounts', 'get_machines', 'get_stats']);
           const stats = await client.callTool({ name: 'get_stats', arguments: {} });
           assert.deepStrictEqual(stats.structuredContent, expectedSnapshot(monitor));
-          for (const uri of ['sysmon://snapshot', 'sysmon://machines', 'sysmon://accounts', 'sysmon://ci', 'sysmon://machines/dictator', 'sysmon://accounts/grok']) {
+          for (const uri of ['sysmon://snapshot', 'sysmon://machines', 'sysmon://accounts', 'sysmon://machines/dictator', 'sysmon://accounts/dictator-Grok']) {
             const read = await client.readResource({ uri });
             assert.ok(read.contents[0].text.length > 2, `${uri} readable through ${mode}`);
           }

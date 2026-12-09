@@ -1,7 +1,7 @@
 # SysMon MCP server + mDNS discovery
 
-SysMon exposes its **entire live monitor state** — every machine metric, every
-quota window, CI results — over a read-only [Model Context
+SysMon exposes its **entire live monitor state** — every machine metric and every
+AI quota window — over a read-only [Model Context
 Protocol](https://modelcontextprotocol.io) server, discoverable on the LAN via
 mDNS/DNS-SD. MCP clients (Claude Desktop, Codex, Cursor, any SDK client) can
 then load the stats directly from the running app.
@@ -54,13 +54,12 @@ Tools (all annotated read-only):
   percentages and GB, GPU utilization and VRAM where reported, 60 s CPU/GPU
   history, sampled/last-success times,
   live/stale/offline state), all accounts (every quota window with resets and
-  staleness), CI results, `updatedAt`.
+  staleness), `updatedAt`.
 - `get_machines` — machine telemetry, optional `id` filter.
 - `get_accounts` — quota windows, optional `id` / `host` / `vendor` filters.
-- `get_ci` — failing-check PRs and CI sampling state.
 
 Resources: `sysmon://snapshot`, `sysmon://machines`, `sysmon://machines/{id}`,
-`sysmon://accounts`, `sysmon://accounts/{id}`, `sysmon://ci`.
+`sysmon://accounts`, `sysmon://accounts/{id}`.
 
 No mutation, auth-control, or browser-opening tools exist. Provider cookies,
 sessions, and credentials are never part of the state; a defensive filter

@@ -3,12 +3,23 @@ const test = require('node:test');
 const assert = require('node:assert');
 const { Monitor, reconcileAccount, hosts } = require('../app/monitor.cjs');
 
-test('six account cards: Codex+Claude on Minis and dictator, Kimi on dictator, Grok web; none for other machines', () => {
+test('eight machines and nine deduplicated AI accounts; no git/CI state', () => {
   const m = new Monitor();
   const ids = m.state.accounts.map((a) => a.id);
-  assert.deepStrictEqual(ids.sort(), ['dictator-Claude', 'dictator-Codex', 'dictator-Kimi', 'grok', 'minis-Claude', 'minis-Codex'].sort());
-  assert.ok(!m.state.accounts.some((a) => ['umac', 'maxis', 'staging'].includes(a.host)));
-  assert.deepStrictEqual(m.state.machines.map((x) => x.id), ['minis', 'dictator', 'umac', 'maxis', 'staging']);
+  assert.deepStrictEqual(ids.sort(), [
+    'dictator-Antigravity',
+    'dictator-Claude',
+    'dictator-Codex',
+    'dictator-GLM',
+    'dictator-Grok',
+    'dictator-Kimi',
+    'dictator-Muse',
+    'minis-Claude',
+    'minis-Codex',
+  ]);
+  assert.ok(!m.state.accounts.some((a) => ['umac', 'maxis', 'liberator', 'rog', 'build1', 'staging'].includes(a.host)));
+  assert.deepStrictEqual(m.state.machines.map((x) => x.id), ['minis', 'dictator', 'umac', 'maxis', 'liberator', 'rog', 'build1', 'staging']);
+  assert.strictEqual(m.state.ci, undefined);
 });
 
 test('applyMetrics stores real values and daemon history; never fabricates', () => {
@@ -45,11 +56,13 @@ test('degrade preserves last valid reading as stale instead of zeroing', () => {
   assert.strictEqual(s.mem, 44);
 });
 
-test('degrade on never-reached host is offline, not stale', () => {
+test('degrade on never-reached host is offline, not stale (including liberator and rog)', () => {
   const m = new Monitor();
-  m.degrade(hosts.find((h) => h.id === 'umac'), 'offline');
-  assert.strictEqual(m.machine('umac').status, 'offline');
-  assert.strictEqual(m.machine('umac').cpu, undefined);
+  for (const id of ['umac', 'liberator', 'rog']) {
+    m.degrade(hosts.find((h) => h.id === id), 'offline');
+    assert.strictEqual(m.machine(id).status, 'offline');
+    assert.strictEqual(m.machine(id).cpu, undefined);
+  }
 });
 
 test('reconcileAccount keeps last good windows when provider fails', () => {
@@ -66,16 +79,8 @@ test('reconcileAccount keeps last good windows when provider fails', () => {
 test('reconcileAccount without history stays explicit unavailable/auth', () => {
   const r = reconcileAccount(null, { vendor: 'Kimi', status: 'auth', message: 'sign in', windows: [] });
   assert.strictEqual(r.status, 'auth');
-  const u = reconcileAccount(null, { vendor: 'Kimi', status: 'unavailable', windows: [] });
+  const u = reconcileAccount(null, { vendor: 'Muse', status: 'unavailable', message: 'No active subscription', windows: [] });
   assert.strictEqual(u.status, 'unavailable');
-});
-
-test('setGrok updates the web card', () => {
-  const m = new Monitor();
-  m.setGrok({ vendor: 'Grok', status: 'live', sampledAt: Date.now(), windows: [{ label: 'Grok auto · 2h', used: 12, resetAt: null }] });
-  const g = m.state.accounts.find((a) => a.id === 'grok');
-  assert.strictEqual(g.status, 'live');
-  assert.strictEqual(g.windows[0].used, 12);
 });
 
 test('watchdog marks silent live machines stale', () => {
@@ -91,16 +96,15 @@ test('refreshAccounts is serviced by the single existing chain — never paralle
   const m = new Monitor({ readAccounts: async (host) => { reads.push(host.id); return []; } });
   m.started = true;
   const host = hosts.find((h) => h.id === 'dictator');
-  await m.accounts(host); // the one chain start() would create
+  await m.accounts(host);
   assert.strictEqual(m.timers.size, 1);
   assert.strictEqual(m.accountTimers.size, 1);
-  // Repeated sign-in refreshes (e.g. 20s/60s/120s timers) must not add chains.
   m.refreshAccounts('dictator');
   m.refreshAccounts('dictator');
   m.refreshAccounts('dictator');
   assert.strictEqual(m.timers.size, 1);
   assert.strictEqual(m.accountTimers.size, 1);
-  await new Promise((r) => setTimeout(r, 30)); // let the nudge tick run
+  await new Promise((r) => setTimeout(r, 30));
   assert.ok(reads.length >= 2, 'refresh was serviced promptly');
   assert.strictEqual(m.timers.size, 1, 'still exactly one chain after servicing');
   m.stop();
@@ -116,10 +120,8 @@ test('a completed requested refresh advances to the normal deadline — no 5s po
   m.refreshAccounts('minis');
   await new Promise((r) => setTimeout(r, 30));
   assert.strictEqual(reads.length, 2, 'one initial read + one requested refresh');
-  // The refresh marker is consumed at read start: the deadline must advance
-  // to the normal interval, never stick at 0 (which would poll every 5s).
   assert.ok(m.accountNext.minis > Date.now() + 60000, `deadline advanced, got ${m.accountNext.minis - Date.now()}ms`);
-  await m.accounts(host); // chain tick: future deadline -> no further read
+  await m.accounts(host);
   assert.strictEqual(reads.length, 2);
   m.stop();
 });
@@ -130,15 +132,15 @@ test('a refresh queued during an in-flight read causes exactly one extra read, t
   const m = new Monitor({ readAccounts: async () => { calls += 1; if (calls === 1) await gate; return []; } });
   m.started = true;
   const host = hosts.find((h) => h.id === 'minis');
-  const inflight = m.accounts(host); // read parks on the gate
-  m.refreshAccounts('minis'); // queued while busy: marker set, no new chain
+  const inflight = m.accounts(host);
+  m.refreshAccounts('minis');
   assert.strictEqual(m.timers.size, 1);
   release();
   await inflight;
   await new Promise((r) => setTimeout(r, 30));
   assert.strictEqual(calls, 2, 'exactly one extra read for the queued refresh');
   assert.ok(m.accountNext.minis > Date.now() + 60000, 'deadline advanced after the extra read');
-  await m.accounts(host); // future deadline -> no third read
+  await m.accounts(host);
   assert.strictEqual(calls, 2);
   assert.strictEqual(m.timers.size, 1);
   assert.strictEqual(m.accountTimers.size, 1);

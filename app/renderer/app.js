@@ -4,14 +4,43 @@
 (function () {
   const F = window.SysmonFmt;
   const board = document.getElementById('board');
-  const LAYOUTS = ['radial', 'bars', 'numerals'];
-  const LAYOUT_NAMES = { radial: '1a', bars: '1b', numerals: '1c' };
-  const LAYOUT_TITLES = { radial: '1a · radial rows', bars: '1b · bar columns', numerals: '1c · big numerals' };
+  const LAYOUTS = ['radial', 'bars', 'numerals', 'accounts', 'settings'];
+  const MACHINE_LAYOUTS = ['radial', 'bars', 'numerals'];
+  const LAYOUT_NAMES = { radial: '1a', bars: '1b', numerals: '1c', accounts: 'AI', settings: 'SET' };
+  const LAYOUT_TITLES = {
+    radial: '1a · radial rows',
+    bars: '1b · bar columns',
+    numerals: '1c · big numerals',
+    accounts: 'AI · accounts',
+    settings: 'Settings',
+  };
+  const FLIP_PRESETS = [0, 3, 5, 10, 15, 30, 60];
+  const VENDOR_LABELS = {
+    Codex: 'Codex',
+    Claude: 'Claude',
+    Antigravity: 'Antigravity',
+    Grok: 'Grok',
+    Kimi: 'Kimi Code',
+    GLM: 'Claude (GLM)',
+    Muse: 'Muse Code',
+  };
+  const ACCOUNT_ORDER = {
+    'dictator-Codex': 0,
+    'minis-Codex': 1,
+    'dictator-Claude': 2,
+    'minis-Claude': 3,
+    'dictator-Antigravity': 4,
+    'dictator-Grok': 5,
+    'dictator-Kimi': 6,
+    'dictator-GLM': 7,
+    'dictator-Muse': 8,
+  };
 
-  let settings = { layout: 'radial', displayId: null };
+  let settings = { layout: 'radial', machineLayout: 'radial', flipSeconds: 5, displayId: null };
   let state = null;
   let layout = 'radial';
-  let ciSignature = '';
+  let hovered = false;
+  let lastFlipAt = Date.now();
 
   function el(tag, cls, text) {
     const e = document.createElement(tag);
@@ -31,7 +60,7 @@
   function icon(name, label, cls) {
     const img = el('img', `fa-icon ${cls}`);
     img.src = `./icons/${name}.svg`;
-    img.alt = ''; // adjoining text already names the computer/provider
+    img.alt = '';
     img.title = label;
     img.dataset.icon = name;
     return img;
@@ -39,16 +68,23 @@
   function computerIcon(m) {
     return icon({ WINDOWS: 'windows', MAC: 'apple', LINUX: 'linux' }[m.os] || 'computer', m.os, 'computer-icon');
   }
-  // Windows PCs are told apart by name; the icon already says Windows.
-  function machineLabel(m) { return m.os === 'WINDOWS' || m.id === 'staging' ? String(m.name || m.id).toUpperCase() : m.os; }
-  function hostLine(m) { return m.os === 'WINDOWS' || m.id === 'staging' ? m.address : `${m.name} · ${m.address}`; }
-  function quotaHeadline(a, used) {
-    const row = el('div', 'quota-headline');
-    row.append(providerIcon(a), used);
-    return row;
-  }
+  // Every machine is named beside its OS icon so multiple Macs / Linux / Windows hosts are unmistakable.
+  function machineLabel(m) { return String(m.name || m.id).toUpperCase(); }
+  function hostLine(m) { return m.address || m.name || m.id; }
   function providerIcon(a) {
-    return icon({ Codex: 'openai', Claude: 'claude', Kimi: 'k', Grok: 'x-twitter' }[a.vendor] || 'computer', a.vendor, 'provider-icon');
+    const name = {
+      Codex: 'openai',
+      Claude: 'claude',
+      Antigravity: 'google',
+      Grok: 'x-twitter',
+      Kimi: 'k',
+      GLM: 'z',
+      Muse: 'meta',
+    }[a.vendor] || 'computer';
+    return icon(name, a.vendor, 'provider-icon');
+  }
+  function vendorDisplay(a) {
+    return VENDOR_LABELS[a.vendor] || a.vendor;
   }
 
   /* ---------- skeleton builders ---------- */
@@ -56,7 +92,8 @@
   function header() {
     const h = el('header', 'hdr');
     const left = el('div', 'left');
-    left.append(el('span', 'title', 'OPS · STAT BOARD'));
+    const title = layout === 'accounts' ? 'OPS · AI ACCOUNTS' : layout === 'settings' ? 'OPS · SETTINGS' : 'OPS · STAT BOARD';
+    left.append(el('span', 'title', title));
     left.append(mark(el('span'), 'hostsCount'));
     left.append(mark(el('span'), 'accountsCount'));
     const right = el('div', 'right');
@@ -82,6 +119,11 @@
       b.setAttribute('aria-label', `Layout ${LAYOUT_TITLES[name]}`);
       b.addEventListener('click', async () => {
         if (name === layout) return;
+        lastFlipAt = Date.now();
+        if (name === 'settings') {
+          applyLayout('settings');
+          return;
+        }
         settings = await window.sysmon.layout(name);
         applyLayout(settings.layout);
       });
@@ -93,8 +135,8 @@
   function gauge(r, size, center = true, key = 'cpu') {
     const g = el('div', 'gauge');
     const svg = svgEl('svg', { width: size, height: size, viewBox: '0 0 100 100' });
-    svg.append(svgEl('circle', { cx: 50, cy: 50, r, fill: 'none', stroke: 'var(--line)', 'stroke-width': r === 40 ? 7 : 10 }));
-    const arc = svgEl('circle', { cx: 50, cy: 50, r, fill: 'none', stroke: 'var(--mute)', 'stroke-width': r === 40 ? 7 : 10, 'stroke-dasharray': `0 ${2 * Math.PI * r}` });
+    svg.append(svgEl('circle', { cx: 50, cy: 50, r, fill: 'none', stroke: 'var(--line)', 'stroke-width': r === 40 ? 7 : 9 }));
+    const arc = svgEl('circle', { cx: 50, cy: 50, r, fill: 'none', stroke: 'var(--mute)', 'stroke-width': r === 40 ? 7 : 9, 'stroke-dasharray': `0 ${2 * Math.PI * r}` });
     arc.dataset.f = key === 'cpu' ? 'arc' : `${key}Arc`;
     arc.style.transition = 'stroke-dasharray .8s';
     svg.append(arc);
@@ -142,7 +184,7 @@
     id.insertBefore(mark(el('div', 'up', ''), 'cores'), f(id, 'badge'));
     row.append(id);
     const gw = el('div', 'gauge-wrap');
-    gw.append(gauge(40, 132), gauge(40, 132, true, 'gpu'));
+    gw.append(gauge(40, 120), gauge(40, 120, true, 'gpu'));
     row.append(gw, mstat('mem'), mstat('disk'));
     return row;
   }
@@ -185,7 +227,6 @@
     const cpu = el('div');
     const cpuTop = el('div', 'cpu-top');
     cpuTop.append(el('span', 'lbl', 'CPU'));
-    // GPU rides along smaller; its label doubles as the legend for the second line.
     const g = el('span', 'gpu-n');
     g.append(el('span', 'lbl gpu-key', 'GPU'), mark(el('span', 'v', '—'), 'gpuN'));
     const n = el('span', 'cpu-n v', '—'); n.dataset.f = 'cpuN';
@@ -205,109 +246,48 @@
     return row;
   }
 
-  /* ---------- accounts ---------- */
+  /* ---------- dedicated AI accounts screen ---------- */
 
-  function accountBadgeRow(card) {
-    const badge = el('div'); badge.dataset.f = 'badge';
-    card.append(badge);
-    return badge;
-  }
-
-  function accountCardRadial(a) {
+  function accountCardFull(a) {
     const card = el('div', 'acard');
     card.dataset.a = a.id; card.dataset.testid = `account-${a.id}`;
     const top = el('div', 'top');
-    top.append(el('span', 'vendor', a.vendor));
-    top.append(el('span', 'who', a.host));
+    const title = el('div', 'top-left');
+    title.append(el('span', 'vendor', vendorDisplay(a)));
+    title.append(mark(el('span', 'plan', ''), 'plan'));
+    const meta = el('div', 'top-right');
+    meta.append(el('span', 'who', a.host));
+    const badge = el('span'); badge.dataset.f = 'badge';
+    meta.append(badge);
+    top.append(title, meta);
     card.append(top);
+
     const mid = el('div', 'mid');
-    const g = gauge(42, 96, false);
+    const g = gauge(42, 92, false);
     const logo = el('div', 'gauge-logo'); logo.append(providerIcon(a)); g.append(logo);
     mid.append(g);
-    const info = el('div');
+
+    const info = el('div', 'info');
+    const headline = el('div', 'headline-row');
     const used = el('div', 'used v', '—'); used.dataset.f = 'usedN';
     used.append(el('span', 'unit', '% left'));
-    info.append(used);
-    info.append(mark(el('div', 'of', ''), 'win'));
+    headline.append(used, mark(el('div', 'of', ''), 'win'));
+    info.append(headline);
+    const bar = el('div', 'abar'); const fill = el('div'); fill.dataset.f = 'usedBar'; bar.append(fill);
+    info.append(bar);
+    info.append(mark(el('div', 'sub-bars'), 'subBars'));
     info.append(mark(el('div', 'extras', ''), 'extras'));
     mid.append(info);
     card.append(mid);
+
+    const foot = el('div', 'foot');
+    foot.append(mark(el('div', 'msg', ''), 'msg'));
     const bot = el('div', 'bot');
     bot.append(el('span', 'lbl', 'RESET IN'));
     bot.append(mark(el('span', 'reset', '—'), 'reset'));
-    card.append(bot);
-    card.append(mark(el('div', 'msg', ''), 'msg'));
-    accountBadgeRow(card);
+    foot.append(bot);
+    card.append(foot);
     return card;
-  }
-
-  function accountCardBars(a) {
-    const card = el('div', 'bacct');
-    card.dataset.a = a.id; card.dataset.testid = `account-${a.id}`;
-    const top = el('div', 'top');
-    top.append(el('span', 'vendor', `${a.vendor} · ${a.host}`));
-    top.append(mark(el('span', 'win', ''), 'win'));
-    card.append(top);
-    const used = el('div', 'used v', '—'); used.dataset.f = 'usedN';
-    used.append(el('span', 'unit', '% left'));
-    card.append(quotaHeadline(a, used));
-    const bar = el('div', 'bar'); const fill = el('div'); fill.dataset.f = 'usedBar'; bar.append(fill); card.append(bar);
-    card.append(mark(el('div', 'extras', ''), 'extras'));
-    const rr = el('div', 'reset-row');
-    rr.append(el('span', 'lbl', 'RESET'));
-    rr.append(mark(el('span', 'reset', '—'), 'reset'));
-    card.append(rr);
-    card.append(mark(el('div', 'msg', ''), 'msg'));
-    const badge = el('div'); badge.dataset.f = 'badge'; card.append(badge);
-    return card;
-  }
-
-  function accountRowNumerals(a) {
-    const card = el('div', 'nacct');
-    card.dataset.a = a.id; card.dataset.testid = `account-${a.id}`;
-    const left = el('div'); left.style.minWidth = '0';
-    left.append(el('div', 'vendor', `${a.vendor} · ${a.host}`));
-    const resetRow = el('div', 'reset-headline');
-    resetRow.append(providerIcon(a), mark(el('div', 'reset-big', '—'), 'reset'));
-    left.append(resetRow);
-    left.append(mark(el('div', 'until', ''), 'win'));
-    left.append(mark(el('div', 'msg', ''), 'msg'));
-    const badge = el('div'); badge.dataset.f = 'badge'; left.append(badge);
-    card.append(left);
-    const right = el('div', 'right');
-    const used = el('div', 'used v', '—'); used.dataset.f = 'usedN';
-    used.append(el('span', 'unit', '% left'));
-    right.append(used);
-    const bar = el('div', 'mini-bar'); const fill = el('div'); fill.dataset.f = 'usedBar'; bar.append(fill); right.append(bar);
-    right.append(mark(el('div', 'extras', ''), 'extras'));
-    card.append(right);
-    return card;
-  }
-
-  /* ---------- CI panel ---------- */
-
-  function ciPanel(withHeader) {
-    const ci = el('aside', 'ci'); ci.dataset.testid = 'ci-panel';
-    if (withHeader) {
-      const h = el('div', 'ci-hdr');
-      h.append(mark(el('span', 'date', ''), 'date'));
-      h.append(switcher());
-      h.append(mark(el('span', 'clock', '--:--:--'), 'clock'));
-      ci.append(h);
-    }
-    const body = el('div', 'ci-body');
-    const title = el('div', 'ci-title');
-    title.append(el('span', 't', 'FAILING CI'));
-    title.append(mark(el('span', 'n ok', '—'), 'ciCount'));
-    body.append(title);
-    const badge = el('div'); badge.dataset.f = 'ciBadge'; body.append(badge);
-    body.append(mark(el('div', null, ''), 'ciList'));
-    const foot = el('div', 'ci-foot');
-    foot.append(mark(el('span', null, ''), 'ciScope'));
-    foot.append(mark(el('span', null, ''), 'ciAge'));
-    body.append(foot);
-    ci.append(body);
-    return ci;
   }
 
   /* ---------- layout assembly ---------- */
@@ -315,45 +295,164 @@
   function buildRadial() {
     board.className = 'lay-radial';
     board.append(header());
-    const main = el('main', 'radial-main');
     const machines = el('section', 'radial-machines');
     for (const m of state.machines) machines.append(machineRowRadial(m));
-    const accounts = el('section', 'radial-accounts');
-    for (const a of state.accounts) accounts.append(accountCardRadial(a));
-    main.append(machines, accounts, ciPanel(false));
-    board.append(main);
+    board.append(machines);
   }
 
   function buildBars() {
     board.className = 'lay-bars';
-    const left = el('div', 'bars-left');
+    board.append(header());
     const machines = el('section', 'bars-machines');
     for (const m of state.machines) machines.append(machineColBars(m));
-    const accounts = el('section', 'bars-accounts');
-    // Two vendor-paired rows under the machine columns: row 1 Codex/Codex/Kimi,
-    // row 2 Claude/Claude/Grok.
-    const rank = { 'minis-Codex': 0, 'dictator-Codex': 1, 'dictator-Kimi': 2, 'minis-Claude': 3, 'dictator-Claude': 4, grok: 5 };
-    const ordered = [...state.accounts].sort((x, y) => (rank[x.id] ?? 99) - (rank[y.id] ?? 99));
-    for (const a of ordered) accounts.append(accountCardBars(a));
-    left.append(machines, accounts);
-    board.append(left, ciPanel(true));
+    board.append(machines);
   }
 
   function buildNumerals() {
     board.className = 'lay-numerals';
+    board.append(header());
     const machines = el('section', 'num-machines');
     for (const m of state.machines) machines.append(machineRowNumerals(m));
-    const accounts = el('section', 'num-accounts');
-    for (const a of state.accounts) accounts.append(accountRowNumerals(a));
-    board.append(machines, accounts, ciPanel(true));
+    board.append(machines);
+  }
+
+  function buildAccounts() {
+    board.className = 'lay-accounts';
+    board.append(header());
+    const grid = el('section', 'accounts-grid');
+    const ordered = [...state.accounts].sort((x, y) => (ACCOUNT_ORDER[x.id] ?? 99) - (ACCOUNT_ORDER[y.id] ?? 99));
+    for (const a of ordered) grid.append(accountCardFull(a));
+    board.append(grid);
+  }
+
+  function flipSummaryText() {
+    const sec = Number(settings.flipSeconds) || 0;
+    const pref = LAYOUT_TITLES[settings.machineLayout] || LAYOUT_TITLES.radial;
+    if (sec <= 0) return `Auto-flip is off. Staying on the selected screen.`;
+    return `Flips between ${pref.toUpperCase()} and AI ACCOUNTS every ${sec}s. Pauses while hovering over the screen.`;
+  }
+
+  function syncSettingsScreen() {
+    const root = board.querySelector('.settings-grid');
+    if (!root) return;
+    const sec = Number(settings.flipSeconds) || 0;
+    for (const b of root.querySelectorAll('[data-flip-preset]')) {
+      b.classList.toggle('active', Number(b.dataset.flipPreset) === sec);
+    }
+    const input = f(root, 'flipInput');
+    if (input && document.activeElement !== input) input.value = String(sec);
+    setText(root, 'flipSummary', flipSummaryText());
+    for (const b of root.querySelectorAll('[data-pref-layout]')) {
+      b.classList.toggle('active', b.dataset.prefLayout === (settings.machineLayout || 'radial'));
+    }
+  }
+
+  function buildSettings() {
+    board.className = 'lay-settings';
+    board.append(header());
+    const grid = el('section', 'settings-grid');
+
+    // Card 1: Auto-flip rotation speed
+    const flipCard = el('div', 'scard');
+    flipCard.append(el('div', 'scard-title', 'AUTO-FLIP ROTATION'));
+    flipCard.append(el('div', 'scard-desc', 'Alternate between performance and AI usage automatically. Hovering over the board pauses rotation.'));
+    const presets = el('div', 'preset-row');
+    for (const sec of FLIP_PRESETS) {
+      const b = el('button', 'sbtn', sec === 0 ? 'OFF' : `${sec}s`);
+      b.dataset.flipPreset = String(sec);
+      b.dataset.testid = `flip-preset-${sec}`;
+      b.addEventListener('click', async () => {
+        settings = await window.sysmon.updateSettings({ flipSeconds: sec });
+        lastFlipAt = Date.now();
+        syncSettingsScreen();
+      });
+      presets.append(b);
+    }
+    flipCard.append(presets);
+
+    const custom = el('div', 'custom-row');
+    custom.append(el('label', 'custom-lbl', 'CUSTOM INTERVAL (SECONDS, 0 = OFF)'));
+    const controls = el('div', 'custom-controls');
+    const input = el('input', 'sinput');
+    input.type = 'number';
+    input.min = '0';
+    input.max = '300';
+    input.step = '1';
+    input.value = String(settings.flipSeconds ?? 5);
+    input.dataset.f = 'flipInput';
+    input.dataset.testid = 'flip-input';
+    const applyCustom = async () => {
+      const val = Number(input.value);
+      if (!Number.isFinite(val) || val < 0) return;
+      settings = await window.sysmon.updateSettings({ flipSeconds: val });
+      lastFlipAt = Date.now();
+      syncSettingsScreen();
+    };
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') applyCustom(); });
+    const applyBtn = el('button', 'sbtn apply', 'APPLY');
+    applyBtn.dataset.testid = 'flip-apply';
+    applyBtn.addEventListener('click', applyCustom);
+    controls.append(input, applyBtn);
+    custom.append(controls);
+    flipCard.append(custom);
+    flipCard.append(mark(el('div', 'scard-note', ''), 'flipSummary'));
+
+    // Card 2: Performance layout preference + Display selection
+    const prefCard = el('div', 'scard');
+    prefCard.append(el('div', 'scard-title', 'PERFORMANCE SCREEN'));
+    prefCard.append(el('div', 'scard-desc', 'When auto-flip returns from AI usage, it always restores your chosen performance layout.'));
+    const prefRow = el('div', 'pref-row');
+    for (const name of MACHINE_LAYOUTS) {
+      const b = el('button', 'sbtn', LAYOUT_TITLES[name]);
+      b.dataset.prefLayout = name;
+      b.dataset.testid = `pref-layout-${name}`;
+      b.addEventListener('click', async () => {
+        settings = await window.sysmon.updateSettings({ machineLayout: name });
+        syncSettingsScreen();
+      });
+      prefRow.append(b);
+    }
+    prefCard.append(prefRow);
+
+    const dispTitle = el('div', 'scard-title sub-title', 'DISPLAY');
+    prefCard.append(dispTitle);
+    const dispList = mark(el('div', 'preset-row'), 'displayList');
+    prefCard.append(dispList);
+    window.sysmon.displays().then((ds) => {
+      if (!board.contains(dispList)) return;
+      dispList.textContent = '';
+      for (let i = 0; i < ds.length; i++) {
+        const d = ds[i];
+        const b = el('button', d.id === settings.displayId ? 'sbtn active' : 'sbtn', `DISPLAY ${i + 1} · ${d.bounds.width}×${d.bounds.height}${d.primary ? ' · PRIMARY' : ''}`);
+        b.dataset.testid = `settings-display-${d.id}`;
+        b.addEventListener('click', async () => {
+          settings = await window.sysmon.selectDisplay(d.id);
+          for (const btn of dispList.querySelectorAll('button')) btn.classList.toggle('active', btn === b);
+        });
+        dispList.append(b);
+      }
+    }).catch(() => {});
+
+    const backRow = el('div', 'back-row');
+    const backBtn = el('button', 'sbtn active', 'BACK TO BOARD');
+    backBtn.dataset.testid = 'settings-back';
+    backBtn.addEventListener('click', () => {
+      lastFlipAt = Date.now();
+      applyLayout(settings.machineLayout || 'radial');
+    });
+    backRow.append(backBtn);
+    prefCard.append(backRow);
+
+    grid.append(flipCard, prefCard);
+    board.append(grid);
+    syncSettingsScreen();
   }
 
   function applyLayout(next) {
     layout = LAYOUTS.includes(next) ? next : 'radial';
     board.dataset.layout = layout;
     board.textContent = '';
-    ciSignature = '';
-    ({ radial: buildRadial, bars: buildBars, numerals: buildNumerals })[layout]();
+    ({ radial: buildRadial, bars: buildBars, numerals: buildNumerals, accounts: buildAccounts, settings: buildSettings })[layout]();
     patch();
     tick();
   }
@@ -382,7 +481,6 @@
   function patchMachine(m) {
     const row = board.querySelector(`[data-m="${m.id}"]`);
     if (!row) return;
-    const has = m.sampledAt != null && m.status !== 'connecting' && m.status !== 'offline';
     row.classList.toggle('dimmed', m.status === 'stale' || (m.status === 'offline' && m.sampledAt != null));
     setText(row, 'host', hostLine(m));
     const upNow = m.uptime != null && m.status === 'live' ? m.uptime + (Date.now() - m.sampledAt) / 1000 : m.uptime;
@@ -413,7 +511,6 @@
     const bar = f(row, 'cpuBar');
     if (bar) { bar.style.width = `${F.clamp(cpu ?? 0)}%`; bar.style.background = F.colorFor(cpu); }
     const mem = F.pct(m.mem), disk = F.pct(m.disk);
-    setText(row, 'memN', mem == null ? '—' : `${mem}`); // unit span preserved below
     const memN = f(row, 'memN'); if (memN) { memN.textContent = mem == null ? '—' : `${mem}`; memN.append(el('span', 'unit', '%')); memN.style.color = F.colorFor(mem); }
     const diskN = f(row, 'diskN'); if (diskN) { diskN.textContent = disk == null ? '—' : `${disk}`; diskN.append(el('span', 'unit', '%')); diskN.style.color = F.colorFor(disk); }
     setText(row, 'memSub', m.memUsed != null ? `${F.fmtGB(m.memUsed)} / ${F.fmtGB(m.memTotal)} GB` : '');
@@ -425,7 +522,7 @@
 
   function windowShort(label) {
     const parts = String(label || '').split('·');
-    return (parts[1] || parts[0]).trim();
+    return (parts[1] || parts[0]).trim().replaceAll('_', ' ');
   }
 
   function claudeSigninButton(a, msg) {
@@ -453,6 +550,7 @@
     if (!card) return;
     card.classList.toggle('dimmed', a.status === 'stale');
     patchBadge(card, a.status, a);
+    setText(card, 'plan', a.plan ? String(a.plan) : '');
     const { primary, extras } = F.primaryWindow(a.windows);
     const canShow = primary && (a.status === 'live' || a.status === 'stale');
     // Cards headline remaining quota ("N% left"); bars/gauges fill with what
@@ -465,81 +563,59 @@
       if (left != null) usedN.append(el('span', 'unit', '% left'));
       usedN.style.color = left == null ? 'var(--mute)' : F.remainingColor(left);
     }
-    setText(card, 'win', canShow ? (layout === 'radial' ? `of ${windowShort(primary.label)} window` : windowShort(primary.label)) : '');
+    setText(card, 'win', canShow ? `of ${windowShort(primary.label)} window` : '');
     const arc = f(card, 'arc');
     if (arc) { arc.setAttribute('stroke-dasharray', F.dashFor(left, 42)); arc.setAttribute('stroke', left == null ? 'var(--mute)' : F.remainingColor(left)); }
     const bar = f(card, 'usedBar');
     if (bar) { bar.style.width = `${left ?? 0}%`; bar.style.background = left == null ? 'var(--mute)' : F.remainingColor(left); }
-    const extrasText = canShow && extras.length ? extras.map((w) => `${w.label} ${Math.round(F.remaining(w))}% left`).join(' · ') : '';
+    const { bars: subBars, remainingExtras } = canShow ? F.secondaryBars(a.vendor, primary, extras) : { bars: [], remainingExtras: [] };
+    const subWrap = f(card, 'subBars');
+    if (subWrap) {
+      subWrap.textContent = '';
+      for (const b of subBars) {
+        const subLeft = F.remaining(b.window);
+        const subColor = subLeft == null ? 'var(--mute)' : F.remainingColor(subLeft);
+        const row = el('div', 'sub-bar');
+        row.dataset.subBar = b.key;
+        row.dataset.testid = `sub-bar-${a.id}-${b.key}`;
+        row._resetAt = b.window.resetAt ?? null;
+        const head = el('div', 'sub-head');
+        head.append(el('span', 'sub-lbl', b.label));
+        const right = el('span', 'sub-meta');
+        const val = el('span', 'sub-val v', subLeft == null ? '—' : `${Math.round(subLeft)}% left`);
+        val.style.color = subColor;
+        right.append(val);
+        if (b.window.resetAt != null) {
+          const rst = mark(el('span', 'sub-reset', ''), 'subReset');
+          const cd = F.fmtCountdown(b.window.resetAt - Date.now());
+          rst.textContent = cd ? `· ${cd}` : '';
+          right.append(rst);
+        }
+        head.append(right);
+        const sbar = el('div', 'abar sub');
+        const sfill = el('div');
+        sfill.dataset.f = 'subFill';
+        sfill.style.width = `${subLeft ?? 0}%`;
+        sfill.style.background = subColor;
+        sbar.append(sfill);
+        row.append(head, sbar);
+        subWrap.append(row);
+      }
+    }
+    const extrasText = canShow && remainingExtras.length ? remainingExtras.map((w) => `${w.label} ${Math.round(F.remaining(w))}% left`).join(' · ') : '';
     setText(card, 'extras', extrasText);
     const extrasEl = f(card, 'extras');
-    if (extrasEl) extrasEl.title = extrasText; // full quota list stays viewable when clamped
+    if (extrasEl) extrasEl.title = extrasText;
     const msg = f(card, 'msg');
     if (msg) {
       msg.textContent = '';
       if (a.status === 'auth' || a.status === 'unavailable' || a.status === 'stale') msg.textContent = a.message || '';
-      if (a.id === 'grok' && a.status !== 'live') {
-        const b = el('button', 'link', a.status === 'auth' ? 'Connect' : 'Reconnect');
-        b.dataset.testid = 'connect-grok';
-        b.addEventListener('click', async () => {
-          b.disabled = true;
-          b.textContent = 'Opening browser…';
-          try {
-            const result = await window.sysmon.connectGrok();
-            b.textContent = result?.ok ? 'Browser opened' : 'Retry';
-            b.title = result?.message || '';
-            if (!result?.ok) msg.prepend(document.createTextNode(`${result?.message || 'Could not open browser'} `));
-          } catch { b.textContent = 'Retry'; }
-          finally { b.disabled = false; }
-        });
-        msg.append(b);
-      }
       if (a.vendor === 'Claude' && (a.status === 'auth' || a.status === 'stale')) {
         msg.append(claudeSigninButton(a, msg));
       }
     }
-    // reset countdown patched by tick()
     card._resetAt = canShow ? primary.resetAt : null;
     card._hasData = !!canShow;
-  }
-
-  function patchCi() {
-    const ci = state.ci || {};
-    const sig = JSON.stringify([ci.status, ci.jobs?.map((j) => j.url), ci.sampledAt]);
-    const count = f(board, 'ciCount');
-    if (count) {
-      const n = ci.status === 'live' || ci.status === 'stale' ? String(ci.jobs?.length ?? 0) : '—';
-      count.textContent = n;
-      count.classList.toggle('ok', ci.jobs?.length === 0 && ci.status === 'live');
-    }
-    const badge = f(board, 'ciBadge');
-    if (badge) {
-      badge.textContent = ''; badge.className = '';
-      if (ci.status === 'stale') { badge.className = 'badge stale'; badge.textContent = `stale ${F.fmtAgo(Date.now() - ci.sampledAt) || ''}`; }
-      else if (ci.status === 'unavailable') { badge.className = 'badge unavailable'; badge.textContent = 'unavailable'; }
-    }
-    if (sig !== ciSignature) {
-      ciSignature = sig;
-      const list = f(board, 'ciList');
-      if (list) {
-        list.textContent = '';
-        if ((ci.status === 'live' || ci.status === 'stale') && ci.jobs?.length) {
-          for (const j of ci.jobs) {
-            const row = el('div', 'job');
-            row.append(el('span', 'sq'));
-            row.append(el('span', 'repo', j.repo));
-            row.append(el('span', 'num', `#${j.number}`));
-            row.addEventListener('click', () => window.sysmon.openCi(j.url));
-            list.append(row);
-          }
-        } else if (ci.status === 'live') {
-          list.append(el('div', 'empty', 'No failing PR checks'));
-        } else if (ci.status === 'unavailable' || ci.status === 'connecting') {
-          list.append(el('div', 'empty', ci.message || 'Checking…'));
-        }
-      }
-    }
-    setText(board, 'ciScope', ci.scope || 'GitHub Actions');
   }
 
   function patch() {
@@ -552,7 +628,6 @@
     setText(board, 'dotLabel', bs);
     for (const m of state.machines) patchMachine(m);
     for (const a of state.accounts) patchAccount(a);
-    patchCi();
   }
 
   function tick() {
@@ -568,8 +643,13 @@
         if (!card._hasData) { reset.textContent = '—'; continue; }
         const cd = F.fmtCountdown(card._resetAt == null ? null : card._resetAt - Date.now());
         reset.textContent = cd == null ? 'unknown' : cd;
+        for (const sub of card.querySelectorAll('.sub-bar')) {
+          const rst = f(sub, 'subReset');
+          if (!rst || sub._resetAt == null) continue;
+          const scd = F.fmtCountdown(sub._resetAt - Date.now());
+          rst.textContent = scd ? `· ${scd}` : '';
+        }
       }
-      // refresh uptime + stale ages once a second without a full patch
       for (const m of state.machines) {
         const row = board.querySelector(`[data-m="${m.id}"]`);
         if (!row || m.uptime == null) continue;
@@ -577,22 +657,43 @@
         setText(row, 'up', `up ${F.fmtUptime(upNow)}`);
         if (m.status === 'stale') patchBadge(row, 'stale', m);
       }
-      const ci = state.ci;
-      if (ci?.sampledAt) setText(board, 'ciAge', `polled ${F.fmtAgo(Date.now() - ci.sampledAt)}`);
-      if (ci?.status === 'stale') {
-        const badge = f(board, 'ciBadge');
-        if (badge) badge.textContent = `stale ${F.fmtAgo(Date.now() - ci.sampledAt) || ''}`;
-      }
     }
+  }
+
+  function checkAutoFlip() {
+    const sec = Number(settings.flipSeconds) || 0;
+    if (hovered || layout === 'settings' || sec <= 0 || !state) {
+      lastFlipAt = Date.now();
+      return;
+    }
+    if (Date.now() - lastFlipAt >= sec * 1000) {
+      lastFlipAt = Date.now();
+      const target = layout === 'accounts' ? (settings.machineLayout || 'radial') : 'accounts';
+      applyLayout(target);
+    }
+  }
+
+  function bindHoverTracking() {
+    const enter = () => { hovered = true; lastFlipAt = Date.now(); };
+    const leave = () => { hovered = false; lastFlipAt = Date.now(); };
+    document.documentElement.addEventListener('pointerenter', enter);
+    document.documentElement.addEventListener('mouseenter', enter);
+    document.documentElement.addEventListener('mousemove', enter);
+    document.documentElement.addEventListener('pointerleave', leave);
+    document.documentElement.addEventListener('mouseleave', leave);
+    window.addEventListener('blur', leave);
   }
 
   /* ---------- boot ---------- */
 
   async function boot() {
+    bindHoverTracking();
     [settings, state] = await Promise.all([window.sysmon.settings(), window.sysmon.snapshot()]);
     window.sysmon.onUpdate((s) => { state = s; patch(); });
+    lastFlipAt = Date.now();
     applyLayout(settings.layout);
     setInterval(tick, 1000);
+    setInterval(checkAutoFlip, 250);
   }
   boot();
 })();
