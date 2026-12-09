@@ -146,3 +146,39 @@ test('a refresh queued during an in-flight read causes exactly one extra read, t
   assert.strictEqual(m.accountTimers.size, 1);
   m.stop();
 });
+
+test('remote accounts prefer daemon tunnel when link is in daemon mode and fall back to sshCollect', async () => {
+  const host = hosts.find((h) => h.id === 'dictator');
+  const calls = [];
+  const m = new Monitor({
+    daemonAccounts: async (h, vendors) => {
+      calls.push(['daemon', h.id, vendors]);
+      return [{ vendor: 'Antigravity', status: 'live', windows: [{ label: 'Gemini', used: 10, resetAt: 1000 }], sampledAt: 1234 }];
+    },
+    sshCollect: async (h, mode) => {
+      calls.push(['ssh', h.id, mode]);
+      return [{ vendor: 'Antigravity', status: 'auth', windows: [] }];
+    },
+  });
+  m.localId = 'minis';
+  m.hostLinks.set('dictator', { mode: 'daemon' });
+  await m.accounts(host);
+  assert.strictEqual(calls[0][0], 'daemon');
+  assert.strictEqual(m.state.accounts.find((a) => a.id === 'dictator-Antigravity').status, 'live');
+  m.stop();
+
+  const fallbackCalls = [];
+  const m2 = new Monitor({
+    daemonAccounts: async () => { throw new Error('http 404'); },
+    sshCollect: async (h, mode) => {
+      fallbackCalls.push(['ssh', h.id, mode]);
+      return [{ vendor: 'Codex', status: 'live', windows: [{ label: 'Weekly', used: 25, resetAt: 2000 }], sampledAt: 5678 }];
+    },
+  });
+  m2.localId = 'minis';
+  m2.hostLinks.set('dictator', { mode: 'daemon' });
+  await m2.accounts(host);
+  assert.strictEqual(fallbackCalls.length, 1);
+  assert.strictEqual(m2.state.accounts.find((a) => a.id === 'dictator-Codex').status, 'live');
+  m2.stop();
+});

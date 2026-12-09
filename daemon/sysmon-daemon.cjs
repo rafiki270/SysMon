@@ -18,6 +18,13 @@ const HOST = '127.0.0.1';
 const INTERVAL = Math.max(1000, Number(process.env.SYSMON_DAEMON_INTERVAL) || 2500);
 const HISTORY_MS = 60000;
 
+function loadCollector() {
+  for (const p of ['./collector.cjs', '../app/collector.cjs']) {
+    try { return require(p); } catch {}
+  }
+  return null;
+}
+
 function cpuTimes() {
   return os.cpus().reduce((a, c) => {
     a.idle += c.times.idle;
@@ -121,9 +128,10 @@ function disk() {
 }
 
 class Daemon {
-  constructor({ interval = INTERVAL, historyMs = HISTORY_MS } = {}) {
+  constructor({ interval = INTERVAL, historyMs = HISTORY_MS, readAccounts } = {}) {
     this.interval = interval;
     this.historyMs = historyMs;
+    this.readAccounts = readAccounts || null;
     this.clients = new Set();
     this.history = [];
     this.prevCpu = cpuTimes();
@@ -195,7 +203,40 @@ class Daemon {
   };
   start() {
     const server = http.createServer((req, res) => {
-      if (req.url === '/health') { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ ok: true, sampledAt: this.last?.sampledAt ?? null })); return; }
+      const u = new URL(req.url || '/', 'http://127.0.0.1');
+      if (u.pathname === '/health') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, sampledAt: this.last?.sampledAt ?? null }));
+        return;
+      }
+      if (u.pathname === '/accounts' && req.method === 'GET') {
+        if (req.headers.origin !== undefined) {
+          res.writeHead(403, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'origin not allowed' }));
+          return;
+        }
+        const reader = this.readAccounts || ((vendors) => {
+          const c = loadCollector();
+          return c ? c.accounts({}, vendors) : null;
+        });
+        const raw = u.searchParams.get('vendors');
+        const vendors = raw ? raw.split(',').map((s) => s.trim()).filter(Boolean) : undefined;
+        Promise.resolve().then(() => reader(vendors)).then((data) => {
+          if (res.writableEnded) return;
+          if (data === null) {
+            res.writeHead(501, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: 'collector unavailable' }));
+            return;
+          }
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify(data));
+        }).catch((e) => {
+          if (res.writableEnded) return;
+          res.writeHead(500, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: e?.message || 'accounts failed' }));
+        });
+        return;
+      }
       res.writeHead(404); res.end();
     });
     attachServer(server, (conn) => {

@@ -22,6 +22,7 @@ echo "Using node: $NODE"
 
 mkdir -p "$DEST"
 cp "$SRC/sysmon-daemon.cjs" "$SRC/ws.cjs" "$DEST/"
+[ -f "$SRC/../app/collector.cjs" ] && cp "$SRC/../app/collector.cjs" "$DEST/collector.cjs"
 echo "Daemon copied to durable location: $DEST"
 
 case "$(uname -s)" in
@@ -36,7 +37,10 @@ case "$(uname -s)" in
   <key>ProgramArguments</key>
   <array><string>$NODE</string><string>$DEST/sysmon-daemon.cjs</string></array>
   <key>EnvironmentVariables</key>
-  <dict><key>SYSMON_DAEMON_PORT</key><string>$PORT</string></dict>
+  <dict>
+    <key>SYSMON_DAEMON_PORT</key><string>$PORT</string>
+    <key>PATH</key><string>$HOME/.local/bin:$HOME/.local/node/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>StandardOutPath</key><string>$HOME/.local/state/sysmon/daemon.log</string>
@@ -57,6 +61,7 @@ Description=SysMon telemetry daemon (loopback only)
 [Service]
 ExecStart=$NODE $DEST/sysmon-daemon.cjs
 Environment=SYSMON_DAEMON_PORT=$PORT
+Environment=PATH=%h/.local/bin:%h/.local/node/bin:/usr/local/bin:/usr/bin:/bin
 Restart=always
 RestartSec=3
 
