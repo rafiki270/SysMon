@@ -4,6 +4,7 @@
 // last valid reading and mark it stale; hosts never reached stay offline.
 'use strict';
 const fs = require('node:fs');
+const http = require('node:http');
 const path = require('node:path');
 const os = require('node:os');
 const { spawn } = require('node:child_process');
@@ -65,6 +66,31 @@ function sshCollect(host, mode, target = host.ssh) {
   }).catch(e => { if (target === host.ssh && host.fallback) return sshCollect(host, mode, host.fallback); throw e; });
 }
 
+function daemonAccounts(host, vendors, timeoutMs = 35000) {
+  return new Promise((resolve, reject) => {
+    const qs = vendors && vendors.length ? `?vendors=${encodeURIComponent(vendors.join(','))}` : '';
+    const req = http.get({ host: '127.0.0.1', port: host.localPort, path: `/accounts${qs}`, timeout: timeoutMs }, (res) => {
+      let body = '';
+      res.on('data', (chunk) => {
+        body += chunk;
+        if (body.length > 2e6) { req.destroy(); reject(new Error('oversized')); }
+      });
+      res.on('end', () => {
+        if (res.statusCode !== 200) return reject(new Error(`http ${res.statusCode}`));
+        try {
+          const data = JSON.parse(body);
+          if (!Array.isArray(data)) return reject(new Error('invalid daemon accounts response'));
+          resolve(data);
+        } catch {
+          reject(new Error('invalid daemon accounts json'));
+        }
+      });
+    });
+    req.on('timeout', () => { req.destroy(); reject(new Error('timeout')); });
+    req.on('error', reject);
+  });
+}
+
 function reconcileAccount(old, reading) {
   const sampledAt = reading.sampledAt || old?.sampledAt || null;
   if (reading.status === 'live') return { ...reading, sampledAt, lastSuccessAt: sampledAt };
@@ -72,11 +98,13 @@ function reconcileAccount(old, reading) {
 }
 
 class Monitor extends EventEmitter {
-  constructor({ log = () => {}, inject, readAccounts } = {}) {
+  constructor({ log = () => {}, inject, readAccounts, daemonAccounts: readDaemonAccounts, sshCollect: readSshCollect } = {}) {
     super();
     this.log = log;
     this.inject = inject; // test hook: {machines, accounts} applied in start()
     this.readAccounts = readAccounts || null; // test hook: replaces local/ssh reads
+    this._daemonAccounts = readDaemonAccounts || daemonAccounts;
+    this._sshCollect = readSshCollect || sshCollect;
     this.localId = detectLocalId();
     this.state = {
       machines: hosts.map(h => ({ ...h, local: h.id === this.localId, status: 'connecting', sampledAt: null, history: [] })),
@@ -89,6 +117,7 @@ class Monitor extends EventEmitter {
     this.accountTimers = new Map(); // host.id -> the single pending chain wake-up
     this.accountBusy = new Set(); // host.id with a read in flight
     this.links = [];
+    this.hostLinks = new Map();
   }
   later(fn, ms) {
     if (this.stopped) return null;
@@ -120,10 +149,19 @@ class Monitor extends EventEmitter {
   }
   startHost(host) {
     if (host.id === this.localId) { this.localMachine(host); return; }
-    const link = new HostLink(host, { localPort: host.localPort, sshCollect, log: this.log });
+    const link = new HostLink(host, { localPort: host.localPort, sshCollect: this._sshCollect, log: this.log });
     link.on('metrics', r => this.applyMetrics(host, r));
-    link.on('status', s => { if (s !== 'live') this.degrade(host, s); });
+    link.on('status', s => {
+      if (s === 'live') {
+        // When the loopback daemon tunnel comes up (e.g. macOS Aqua LaunchAgent with unlocked Keychain),
+        // re-read that host's AI accounts over the tunnel right away instead of waiting 120s.
+        if (link.mode === 'daemon' && ACCOUNT_HOSTS.includes(host.id)) this.refreshAccounts(host.id);
+      } else {
+        this.degrade(host, s);
+      }
+    });
     this.links.push(link);
+    this.hostLinks.set(host.id, link);
     link.start();
   }
   // Exactly one pending wake-up per host: the chain self-polls every 5s and
@@ -141,11 +179,20 @@ class Monitor extends EventEmitter {
     this.accountNext[host.id] = -1; // read in flight
     const vendors = HOST_ACCOUNTS[host.id] || [];
     try {
-      const result = this.readAccounts
-        ? await this.readAccounts(host)
-        : (host.id === this.localId
-          ? await collector.accounts({}, vendors)
-          : await sshCollect(host, `accounts:${vendors.join(',')}`));
+      let result;
+      if (this.readAccounts) {
+        result = await this.readAccounts(host);
+      } else if (host.id === this.localId) {
+        result = await collector.accounts({}, vendors);
+      } else {
+        const link = this.hostLinks.get(host.id);
+        if (link && link.mode === 'daemon') {
+          try { result = await this._daemonAccounts(host, vendors); }
+          catch { result = await this._sshCollect(host, `accounts:${vendors.join(',')}`); }
+        } else {
+          result = await this._sshCollect(host, `accounts:${vendors.join(',')}`);
+        }
+      }
       for (const r of result) {
         const i = this.state.accounts.findIndex(a => a.host === host.id && a.vendor === r.vendor);
         if (i >= 0) this.state.accounts[i] = { ...this.state.accounts[i], ...reconcileAccount(this.state.accounts[i], r) };
@@ -199,6 +246,7 @@ class Monitor extends EventEmitter {
     this.accountTimers.clear();
     this.links.forEach(l => l.stop());
     this.links = [];
+    this.hostLinks.clear();
   }
 }
-module.exports = { Monitor, hosts, HOST_ACCOUNTS, ACCOUNT_HOSTS, sshCollect, reconcileAccount, detectLocalId, remoteCommand, STALE_AFTER_MS };
+module.exports = { Monitor, hosts, HOST_ACCOUNTS, ACCOUNT_HOSTS, sshCollect, daemonAccounts, reconcileAccount, detectLocalId, remoteCommand, STALE_AFTER_MS };

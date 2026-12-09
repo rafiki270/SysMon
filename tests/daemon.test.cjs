@@ -69,3 +69,34 @@ test('health endpoint answers on loopback', async () => {
     assert.strictEqual(JSON.parse(body).ok, true);
   } finally { d.stop(); }
 });
+
+test('accounts endpoint serves JSON on loopback, filters vendors, and rejects browser Origin', async () => {
+  let seenVendors = null;
+  const d = new Daemon({
+    interval: 5000,
+    readAccounts: async (vendors) => {
+      seenVendors = vendors;
+      return [{ vendor: 'Antigravity', status: 'live', windows: [{ label: 'Gemini', used: 20, resetAt: 1000 }] }];
+    },
+  });
+  await d.start();
+  try {
+    const http = require('node:http');
+    const ok = await new Promise((resolve, reject) => {
+      http.get('http://127.0.0.1:17399/accounts?vendors=Antigravity,GLM', (res) => {
+        let b = ''; res.on('data', (x) => b += x); res.on('end', () => resolve({ status: res.statusCode, body: b }));
+      }).on('error', reject);
+    });
+    assert.strictEqual(ok.status, 200);
+    assert.deepStrictEqual(seenVendors, ['Antigravity', 'GLM']);
+    assert.strictEqual(JSON.parse(ok.body)[0].vendor, 'Antigravity');
+
+    const forbidden = await new Promise((resolve, reject) => {
+      http.get({ host: '127.0.0.1', port: 17399, path: '/accounts', headers: { Origin: 'https://evil.example' } }, (res) => {
+        res.resume();
+        res.on('end', () => resolve(res.statusCode));
+      }).on('error', reject);
+    });
+    assert.strictEqual(forbidden, 403);
+  } finally { d.stop(); }
+});
