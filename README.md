@@ -62,7 +62,8 @@ Credentials are read locally and never logged, printed, or sent to the renderer.
 
 ## Controls
 
-- Layout switch (top right: `1a` radial / `1b` bars / `1c` numerals / `AI` accounts) persists via IPC settings and survives restart.
+- Layout switch (top right: `1a` radial / `1b` bars / `1c` numerals / `AI` accounts / `SET` settings) persists via IPC settings and survives restart.
+- **Auto-flip**: alternates between your chosen performance screen (`1a`, `1b`, or `1c`) and the `AI` accounts screen every **5 seconds** by default, pausing automatically whenever the pointer hovers over the screen or while on the Settings screen. Configure the interval (or disable it) from the `SET` screen.
 - `Esc` / `F11` toggle fullscreen; tray menu offers display selection, "Show on second display", MCP endpoint copy, autostart, and quit.
 
 ## MCP server + mDNS

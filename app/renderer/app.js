@@ -4,14 +4,17 @@
 (function () {
   const F = window.SysmonFmt;
   const board = document.getElementById('board');
-  const LAYOUTS = ['radial', 'bars', 'numerals', 'accounts'];
-  const LAYOUT_NAMES = { radial: '1a', bars: '1b', numerals: '1c', accounts: 'AI' };
+  const LAYOUTS = ['radial', 'bars', 'numerals', 'accounts', 'settings'];
+  const MACHINE_LAYOUTS = ['radial', 'bars', 'numerals'];
+  const LAYOUT_NAMES = { radial: '1a', bars: '1b', numerals: '1c', accounts: 'AI', settings: 'SET' };
   const LAYOUT_TITLES = {
     radial: '1a · radial rows',
     bars: '1b · bar columns',
     numerals: '1c · big numerals',
     accounts: 'AI · accounts',
+    settings: 'Settings',
   };
+  const FLIP_PRESETS = [0, 3, 5, 10, 15, 30, 60];
   const VENDOR_LABELS = {
     Codex: 'Codex',
     Claude: 'Claude',
@@ -33,9 +36,11 @@
     'dictator-Muse': 8,
   };
 
-  let settings = { layout: 'radial', displayId: null };
+  let settings = { layout: 'radial', machineLayout: 'radial', flipSeconds: 5, displayId: null };
   let state = null;
   let layout = 'radial';
+  let hovered = false;
+  let lastFlipAt = Date.now();
 
   function el(tag, cls, text) {
     const e = document.createElement(tag);
@@ -87,7 +92,8 @@
   function header() {
     const h = el('header', 'hdr');
     const left = el('div', 'left');
-    left.append(el('span', 'title', layout === 'accounts' ? 'OPS · AI ACCOUNTS' : 'OPS · STAT BOARD'));
+    const title = layout === 'accounts' ? 'OPS · AI ACCOUNTS' : layout === 'settings' ? 'OPS · SETTINGS' : 'OPS · STAT BOARD';
+    left.append(el('span', 'title', title));
     left.append(mark(el('span'), 'hostsCount'));
     left.append(mark(el('span'), 'accountsCount'));
     const right = el('div', 'right');
@@ -113,6 +119,11 @@
       b.setAttribute('aria-label', `Layout ${LAYOUT_TITLES[name]}`);
       b.addEventListener('click', async () => {
         if (name === layout) return;
+        lastFlipAt = Date.now();
+        if (name === 'settings') {
+          applyLayout('settings');
+          return;
+        }
         settings = await window.sysmon.layout(name);
         applyLayout(settings.layout);
       });
@@ -314,11 +325,134 @@
     board.append(grid);
   }
 
+  function flipSummaryText() {
+    const sec = Number(settings.flipSeconds) || 0;
+    const pref = LAYOUT_TITLES[settings.machineLayout] || LAYOUT_TITLES.radial;
+    if (sec <= 0) return `Auto-flip is off. Staying on the selected screen.`;
+    return `Flips between ${pref.toUpperCase()} and AI ACCOUNTS every ${sec}s. Pauses while hovering over the screen.`;
+  }
+
+  function syncSettingsScreen() {
+    const root = board.querySelector('.settings-grid');
+    if (!root) return;
+    const sec = Number(settings.flipSeconds) || 0;
+    for (const b of root.querySelectorAll('[data-flip-preset]')) {
+      b.classList.toggle('active', Number(b.dataset.flipPreset) === sec);
+    }
+    const input = f(root, 'flipInput');
+    if (input && document.activeElement !== input) input.value = String(sec);
+    setText(root, 'flipSummary', flipSummaryText());
+    for (const b of root.querySelectorAll('[data-pref-layout]')) {
+      b.classList.toggle('active', b.dataset.prefLayout === (settings.machineLayout || 'radial'));
+    }
+  }
+
+  function buildSettings() {
+    board.className = 'lay-settings';
+    board.append(header());
+    const grid = el('section', 'settings-grid');
+
+    // Card 1: Auto-flip rotation speed
+    const flipCard = el('div', 'scard');
+    flipCard.append(el('div', 'scard-title', 'AUTO-FLIP ROTATION'));
+    flipCard.append(el('div', 'scard-desc', 'Alternate between performance and AI usage automatically. Hovering over the board pauses rotation.'));
+    const presets = el('div', 'preset-row');
+    for (const sec of FLIP_PRESETS) {
+      const b = el('button', 'sbtn', sec === 0 ? 'OFF' : `${sec}s`);
+      b.dataset.flipPreset = String(sec);
+      b.dataset.testid = `flip-preset-${sec}`;
+      b.addEventListener('click', async () => {
+        settings = await window.sysmon.updateSettings({ flipSeconds: sec });
+        lastFlipAt = Date.now();
+        syncSettingsScreen();
+      });
+      presets.append(b);
+    }
+    flipCard.append(presets);
+
+    const custom = el('div', 'custom-row');
+    custom.append(el('label', 'custom-lbl', 'CUSTOM INTERVAL (SECONDS, 0 = OFF)'));
+    const controls = el('div', 'custom-controls');
+    const input = el('input', 'sinput');
+    input.type = 'number';
+    input.min = '0';
+    input.max = '300';
+    input.step = '1';
+    input.value = String(settings.flipSeconds ?? 5);
+    input.dataset.f = 'flipInput';
+    input.dataset.testid = 'flip-input';
+    const applyCustom = async () => {
+      const val = Number(input.value);
+      if (!Number.isFinite(val) || val < 0) return;
+      settings = await window.sysmon.updateSettings({ flipSeconds: val });
+      lastFlipAt = Date.now();
+      syncSettingsScreen();
+    };
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') applyCustom(); });
+    const applyBtn = el('button', 'sbtn apply', 'APPLY');
+    applyBtn.dataset.testid = 'flip-apply';
+    applyBtn.addEventListener('click', applyCustom);
+    controls.append(input, applyBtn);
+    custom.append(controls);
+    flipCard.append(custom);
+    flipCard.append(mark(el('div', 'scard-note', ''), 'flipSummary'));
+
+    // Card 2: Performance layout preference + Display selection
+    const prefCard = el('div', 'scard');
+    prefCard.append(el('div', 'scard-title', 'PERFORMANCE SCREEN'));
+    prefCard.append(el('div', 'scard-desc', 'When auto-flip returns from AI usage, it always restores your chosen performance layout.'));
+    const prefRow = el('div', 'pref-row');
+    for (const name of MACHINE_LAYOUTS) {
+      const b = el('button', 'sbtn', LAYOUT_TITLES[name]);
+      b.dataset.prefLayout = name;
+      b.dataset.testid = `pref-layout-${name}`;
+      b.addEventListener('click', async () => {
+        settings = await window.sysmon.updateSettings({ machineLayout: name });
+        syncSettingsScreen();
+      });
+      prefRow.append(b);
+    }
+    prefCard.append(prefRow);
+
+    const dispTitle = el('div', 'scard-title sub-title', 'DISPLAY');
+    prefCard.append(dispTitle);
+    const dispList = mark(el('div', 'preset-row'), 'displayList');
+    prefCard.append(dispList);
+    window.sysmon.displays().then((ds) => {
+      if (!board.contains(dispList)) return;
+      dispList.textContent = '';
+      for (let i = 0; i < ds.length; i++) {
+        const d = ds[i];
+        const b = el('button', d.id === settings.displayId ? 'sbtn active' : 'sbtn', `DISPLAY ${i + 1} · ${d.bounds.width}×${d.bounds.height}${d.primary ? ' · PRIMARY' : ''}`);
+        b.dataset.testid = `settings-display-${d.id}`;
+        b.addEventListener('click', async () => {
+          settings = await window.sysmon.selectDisplay(d.id);
+          for (const btn of dispList.querySelectorAll('button')) btn.classList.toggle('active', btn === b);
+        });
+        dispList.append(b);
+      }
+    }).catch(() => {});
+
+    const backRow = el('div', 'back-row');
+    const backBtn = el('button', 'sbtn active', 'BACK TO BOARD');
+    backBtn.dataset.testid = 'settings-back';
+    backBtn.addEventListener('click', () => {
+      lastFlipAt = Date.now();
+      applyLayout(settings.machineLayout || 'radial');
+    });
+    backRow.append(backBtn);
+    prefCard.append(backRow);
+
+    grid.append(flipCard, prefCard);
+    board.append(grid);
+    syncSettingsScreen();
+  }
+
   function applyLayout(next) {
     layout = LAYOUTS.includes(next) ? next : 'radial';
     board.dataset.layout = layout;
     board.textContent = '';
-    ({ radial: buildRadial, bars: buildBars, numerals: buildNumerals, accounts: buildAccounts })[layout]();
+    ({ radial: buildRadial, bars: buildBars, numerals: buildNumerals, accounts: buildAccounts, settings: buildSettings })[layout]();
     patch();
     tick();
   }
@@ -526,13 +660,40 @@
     }
   }
 
+  function checkAutoFlip() {
+    const sec = Number(settings.flipSeconds) || 0;
+    if (hovered || layout === 'settings' || sec <= 0 || !state) {
+      lastFlipAt = Date.now();
+      return;
+    }
+    if (Date.now() - lastFlipAt >= sec * 1000) {
+      lastFlipAt = Date.now();
+      const target = layout === 'accounts' ? (settings.machineLayout || 'radial') : 'accounts';
+      applyLayout(target);
+    }
+  }
+
+  function bindHoverTracking() {
+    const enter = () => { hovered = true; lastFlipAt = Date.now(); };
+    const leave = () => { hovered = false; lastFlipAt = Date.now(); };
+    document.documentElement.addEventListener('pointerenter', enter);
+    document.documentElement.addEventListener('mouseenter', enter);
+    document.documentElement.addEventListener('mousemove', enter);
+    document.documentElement.addEventListener('pointerleave', leave);
+    document.documentElement.addEventListener('mouseleave', leave);
+    window.addEventListener('blur', leave);
+  }
+
   /* ---------- boot ---------- */
 
   async function boot() {
+    bindHoverTracking();
     [settings, state] = await Promise.all([window.sysmon.settings(), window.sysmon.snapshot()]);
     window.sysmon.onUpdate((s) => { state = s; patch(); });
+    lastFlipAt = Date.now();
     applyLayout(settings.layout);
     setInterval(tick, 1000);
+    setInterval(checkAutoFlip, 250);
   }
   boot();
 })();

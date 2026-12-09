@@ -16,7 +16,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const { Monitor, hosts } = require('./monitor.cjs');
 const { createClaudeAuth } = require('./auth.cjs');
-const { loadSettings, saveSettings, layouts, resolvePlacement, fitWindowBounds } = require('./settings.cjs');
+const { loadSettings, saveSettings, layouts, machineLayouts, normalizeFlipSeconds, resolvePlacement, fitWindowBounds } = require('./settings.cjs');
 
 let win, tray, monitor, settings, file, claudeAuth, quitting = false, mcpHandle = null;
 const claudeRefreshTimers = new Set();
@@ -112,7 +112,28 @@ app.whenReady().then(() => {
   });
   handle('snapshot', () => monitor.state);
   handle('settings', () => settings);
-  handle('layout', layout => { if (!layouts.includes(layout)) throw new Error('Invalid layout'); settings.layout = layout; saveSettings(file, settings); return settings; });
+  handle('layout', layout => {
+    if (!layouts.includes(layout) || layout === 'settings') throw new Error('Invalid layout');
+    settings.layout = layout;
+    if (machineLayouts.includes(layout)) settings.machineLayout = layout;
+    saveSettings(file, settings);
+    return settings;
+  });
+  handle('settings:update', patch => {
+    if (!patch || typeof patch !== 'object') throw new Error('Invalid settings patch');
+    if (patch.flipSeconds !== undefined) {
+      const n = Number(patch.flipSeconds);
+      if (typeof patch.flipSeconds === 'boolean' || !Number.isFinite(n) || n < 0) throw new Error('Invalid flip interval');
+      settings.flipSeconds = normalizeFlipSeconds(n);
+    }
+    if (patch.machineLayout !== undefined) {
+      if (!machineLayouts.includes(patch.machineLayout)) throw new Error('Invalid machine layout');
+      settings.machineLayout = patch.machineLayout;
+      if (machineLayouts.includes(settings.layout)) settings.layout = patch.machineLayout;
+    }
+    saveSettings(file, settings);
+    return settings;
+  });
   handle('displays', () => { const ds = allDisplays(); const pid = ds.length ? primaryId() : null; return ds.map(d => ({ id: d.id, bounds: d.bounds, primary: d.id === pid })); });
   handle('display', id => { if (!allDisplays().some(d => d.id === id)) throw new Error('Unknown display'); settings.displayId = id; saveSettings(file, settings); placeWindow(); win.show(); return settings; });
 

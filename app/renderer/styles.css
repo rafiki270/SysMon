@@ -216,6 +216,43 @@ button.link:hover { background: rgba(232,168,56,.12); }
 .acard .bot .lbl { font-size: clamp(8px, .5vw + 4px, 11px); letter-spacing: .12em; color: var(--dim); }
 .acard .reset { font-size: clamp(12px, 1vw + 4px, 20px); font-weight: 700; }
 
+/* ---------- layout SET: dedicated settings screen ---------- */
+.settings-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  min-height: 0;
+}
+.scard {
+  padding: clamp(18px, 2.2vw, 36px) clamp(20px, 2.5vw, 44px);
+  border-right: 1px solid var(--line);
+  display: flex; flex-direction: column; gap: clamp(12px, 1.8vh, 22px);
+  min-width: 0; min-height: 0; overflow: hidden;
+}
+.scard:last-child { border-right: none; }
+.scard-title { font-size: clamp(12px, .9vw + 5px, 17px); font-weight: 700; letter-spacing: .12em; color: var(--ink); text-transform: uppercase; }
+.scard-title.sub-title { margin-top: clamp(8px, 1.4vh, 18px); }
+.scard-desc { font-size: clamp(10px, .6vw + 5px, 13px); color: var(--dim); line-height: 1.5; max-width: 60ch; }
+.scard-note { margin-top: auto; font-size: clamp(10px, .6vw + 5px, 13px); color: var(--accent); border-top: 1px solid var(--line); padding-top: 12px; }
+.preset-row, .pref-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.sbtn {
+  font: inherit; font-size: clamp(10px, .6vw + 5px, 13px); letter-spacing: .08em; text-transform: uppercase;
+  background: var(--panel); color: var(--dim); border: 1px solid var(--line); border-radius: 3px;
+  padding: 8px 14px; cursor: pointer;
+}
+.sbtn:hover { color: var(--ink); border-color: var(--dim); }
+.sbtn.active { background: var(--accent); border-color: var(--accent); color: #0a0d0b; font-weight: 700; }
+.custom-row { display: flex; flex-direction: column; gap: 8px; }
+.custom-lbl { font-size: clamp(9px, .5vw + 4px, 11px); letter-spacing: .1em; color: var(--mute); text-transform: uppercase; }
+.custom-controls { display: flex; gap: 8px; align-items: center; }
+.sinput {
+  font: inherit; font-size: clamp(12px, .8vw + 5px, 16px); font-weight: 700;
+  width: 110px; padding: 7px 12px;
+  background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 3px;
+  outline: none;
+}
+.sinput:focus { border-color: var(--accent); }
+.back-row { margin-top: auto; padding-top: 12px; border-top: 1px solid var(--line); display: flex; justify-content: flex-end; }
+
 /* ---------- responsive ---------- */
 @media (max-width: 1500px) {
   .mrow { grid-template-columns: minmax(115px, .9fr) minmax(150px, 1.4fr) minmax(76px, .68fr) minmax(72px, .64fr); }
