@@ -17,27 +17,31 @@ test('weekly quota headlines with % left on the AI accounts screen', async () =>
 
     const kimi = page.locator('[data-a="dictator-Kimi"]').first();
     await expect(kimi.locator('[data-f="usedN"]')).toHaveText('94% left');
-    await expect(kimi).toContainText('5h 77% left');
+    await expect(kimi.locator('[data-testid="sub-bar-dictator-Kimi-5h"]')).toContainText('77% left');
 
     const claude = page.locator('[data-a="dictator-Claude"]').first();
     await expect(claude.locator('[data-f="usedN"]')).toHaveText('88% left');
+    await expect(claude.locator('[data-testid="sub-bar-dictator-Claude-5h"]')).toContainText('9% left');
+    await expect(claude.locator('[data-testid="sub-bar-dictator-Claude-fable"]')).toContainText('33% left');
     await expect(claude).toContainText('seven day sonnet 45% left');
-    await expect(claude).toContainText('five hour 9% left');
 
     const codex = page.locator('[data-a="minis-Codex"]').first();
     await expect(codex.locator('[data-f="usedN"]')).toHaveText('0% left');
+    await expect(codex.locator('.sub-bar')).toHaveCount(0);
     await expect(codex).toContainText('gpt-reserve · weekly 100% left');
 
     const ag = page.locator('[data-a="dictator-Antigravity"]').first();
     await expect(ag.locator('[data-f="usedN"]')).toHaveText('35% left');
+    await expect(ag.locator('[data-testid="sub-bar-dictator-Antigravity-5h"]')).toContainText('96% left');
     await expect(ag).toContainText('Claude & GPT · weekly 27% left');
 
     const grok = page.locator('[data-a="dictator-Grok"]').first();
     await expect(grok.locator('[data-f="usedN"]')).toHaveText('75% left');
+    await expect(grok.locator('.sub-bar')).toHaveCount(0);
 
     const glm = page.locator('[data-a="dictator-GLM"]').first();
     await expect(glm.locator('[data-f="usedN"]')).toHaveText('44% left');
-    await expect(glm).toContainText('5h 100% left');
+    await expect(glm.locator('[data-testid="sub-bar-dictator-GLM-5h"]')).toContainText('100% left');
 
     expect(errors).toEqual([]);
   } finally {
@@ -66,6 +70,15 @@ test('bars and gauges represent remaining with scarcity colors; machines keep ut
     expect(bar.color).toBe(RED);
     bar = await readBar('[data-a="dictator-Kimi"] [data-f="usedBar"]');
     expect(bar.width).toBe('94%');
+    expect(bar.color).toBe(GREEN);
+    bar = await readBar('[data-testid="sub-bar-dictator-Kimi-5h"] [data-f="subFill"]');
+    expect(bar.width).toBe('77%');
+    expect(bar.color).toBe(GREEN);
+    bar = await readBar('[data-testid="sub-bar-dictator-Claude-5h"] [data-f="subFill"]');
+    expect(bar.width).toBe('9%');
+    expect(bar.color).toBe(RED);
+    bar = await readBar('[data-testid="sub-bar-dictator-Claude-fable"] [data-f="subFill"]');
+    expect(bar.width).toBe('33%');
     expect(bar.color).toBe(GREEN);
 
     const arc = await page.evaluate(() => {

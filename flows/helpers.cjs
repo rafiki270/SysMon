@@ -33,7 +33,7 @@ function baseFixture(now = Date.now()) {
       accounts: [
         { id: 'dictator-Codex', status: 'live', windows: [{ label: 'Codex · weekly', used: 85, resetAt: now + 4.5 * 86400000, main: true }], sampledAt: now },
         { id: 'minis-Codex', status: 'live', windows: [{ label: 'Codex · weekly', used: 100, resetAt: now + 4.5 * 86400000, main: true }, { label: 'gpt-reserve · weekly', used: 0, resetAt: now + 86400000 }], sampledAt: now },
-        { id: 'dictator-Claude', status: 'stale', plan: 'Claude Ultra', windows: [{ label: 'five hour', used: 91, resetAt: now + 7200000, main: true }, { label: 'seven day sonnet', used: 55, resetAt: now + 2 * 86400000 }, { label: 'seven day', used: 12, resetAt: now + 3 * 86400000 }], sampledAt: now - 400000, lastSuccessAt: now - 400000 },
+        { id: 'dictator-Claude', status: 'stale', plan: 'Claude Ultra', windows: [{ label: 'five hour', used: 91, resetAt: now + 7200000, main: true }, { label: 'seven day fable', used: 67, resetAt: now + 3 * 86400000 }, { label: 'seven day sonnet', used: 55, resetAt: now + 2 * 86400000 }, { label: 'seven day', used: 12, resetAt: now + 3 * 86400000 }], sampledAt: now - 400000, lastSuccessAt: now - 400000 },
         { id: 'minis-Claude', status: 'auth', message: 'Open Claude Code to sign in', windows: [] },
         { id: 'dictator-Antigravity', status: 'live', windows: [{ label: 'Gemini · weekly', used: 65, resetAt: now + 4 * 86400000, main: true }, { label: 'Claude & GPT · weekly', used: 73, resetAt: now + 5 * 86400000 }, { label: 'Gemini · 5h', used: 4, resetAt: now + 5400000 }], sampledAt: now },
         { id: 'dictator-Grok', status: 'live', windows: [{ label: 'Grok · weekly', used: 25, resetAt: now + 5 * 86400000, main: true }], sampledAt: now },

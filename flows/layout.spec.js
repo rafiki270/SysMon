@@ -90,7 +90,15 @@ for (const res of RESOLUTIONS) {
       expect(cards.length).toBe(9);
       expect(new Set(cards.map(c => c.top)).size).toBe(3);
       expect(new Set(cards.map(c => c.left)).size).toBe(3);
-      const clippedAccts = await page.evaluate(() => [...document.querySelectorAll('.acard')].filter(c => c.scrollWidth > c.clientWidth + 1 || c.scrollHeight > c.clientHeight + 1).map(c => c.dataset.a));
+      const clippedAccts = await page.evaluate(() => [...document.querySelectorAll('.acard')].filter(c => {
+        const top = c.querySelector('.top').getBoundingClientRect();
+        const mid = c.querySelector('.mid').getBoundingClientRect();
+        const foot = c.querySelector('.foot').getBoundingClientRect();
+        const info = c.querySelector('.info');
+        return c.scrollWidth > c.clientWidth + 1 || c.scrollHeight > c.clientHeight + 1
+          || mid.top < top.bottom - 1 || foot.top < mid.bottom - 1
+          || info.scrollHeight > mid.height + 2;
+      }).map(c => c.dataset.a));
       expect(clippedAccts).toEqual([]);
       expect(errors).toEqual([]);
     } finally {

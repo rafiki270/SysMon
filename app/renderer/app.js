@@ -257,12 +257,14 @@
     mid.append(g);
 
     const info = el('div', 'info');
+    const headline = el('div', 'headline-row');
     const used = el('div', 'used v', '—'); used.dataset.f = 'usedN';
     used.append(el('span', 'unit', '% left'));
-    info.append(used);
-    info.append(mark(el('div', 'of', ''), 'win'));
+    headline.append(used, mark(el('div', 'of', ''), 'win'));
+    info.append(headline);
     const bar = el('div', 'abar'); const fill = el('div'); fill.dataset.f = 'usedBar'; bar.append(fill);
     info.append(bar);
+    info.append(mark(el('div', 'sub-bars'), 'subBars'));
     info.append(mark(el('div', 'extras', ''), 'extras'));
     mid.append(info);
     card.append(mid);
@@ -432,7 +434,41 @@
     if (arc) { arc.setAttribute('stroke-dasharray', F.dashFor(left, 42)); arc.setAttribute('stroke', left == null ? 'var(--mute)' : F.remainingColor(left)); }
     const bar = f(card, 'usedBar');
     if (bar) { bar.style.width = `${left ?? 0}%`; bar.style.background = left == null ? 'var(--mute)' : F.remainingColor(left); }
-    const extrasText = canShow && extras.length ? extras.map((w) => `${w.label} ${Math.round(F.remaining(w))}% left`).join(' · ') : '';
+    const { bars: subBars, remainingExtras } = canShow ? F.secondaryBars(a.vendor, primary, extras) : { bars: [], remainingExtras: [] };
+    const subWrap = f(card, 'subBars');
+    if (subWrap) {
+      subWrap.textContent = '';
+      for (const b of subBars) {
+        const subLeft = F.remaining(b.window);
+        const subColor = subLeft == null ? 'var(--mute)' : F.remainingColor(subLeft);
+        const row = el('div', 'sub-bar');
+        row.dataset.subBar = b.key;
+        row.dataset.testid = `sub-bar-${a.id}-${b.key}`;
+        row._resetAt = b.window.resetAt ?? null;
+        const head = el('div', 'sub-head');
+        head.append(el('span', 'sub-lbl', b.label));
+        const right = el('span', 'sub-meta');
+        const val = el('span', 'sub-val v', subLeft == null ? '—' : `${Math.round(subLeft)}% left`);
+        val.style.color = subColor;
+        right.append(val);
+        if (b.window.resetAt != null) {
+          const rst = mark(el('span', 'sub-reset', ''), 'subReset');
+          const cd = F.fmtCountdown(b.window.resetAt - Date.now());
+          rst.textContent = cd ? `· ${cd}` : '';
+          right.append(rst);
+        }
+        head.append(right);
+        const sbar = el('div', 'abar sub');
+        const sfill = el('div');
+        sfill.dataset.f = 'subFill';
+        sfill.style.width = `${subLeft ?? 0}%`;
+        sfill.style.background = subColor;
+        sbar.append(sfill);
+        row.append(head, sbar);
+        subWrap.append(row);
+      }
+    }
+    const extrasText = canShow && remainingExtras.length ? remainingExtras.map((w) => `${w.label} ${Math.round(F.remaining(w))}% left`).join(' · ') : '';
     setText(card, 'extras', extrasText);
     const extrasEl = f(card, 'extras');
     if (extrasEl) extrasEl.title = extrasText;
@@ -473,6 +509,12 @@
         if (!card._hasData) { reset.textContent = '—'; continue; }
         const cd = F.fmtCountdown(card._resetAt == null ? null : card._resetAt - Date.now());
         reset.textContent = cd == null ? 'unknown' : cd;
+        for (const sub of card.querySelectorAll('.sub-bar')) {
+          const rst = f(sub, 'subReset');
+          if (!rst || sub._resetAt == null) continue;
+          const scd = F.fmtCountdown(sub._resetAt - Date.now());
+          rst.textContent = scd ? `· ${scd}` : '';
+        }
       }
       for (const m of state.machines) {
         const row = board.querySelector(`[data-m="${m.id}"]`);

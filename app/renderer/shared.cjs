@@ -117,5 +117,48 @@
     return { primary: sorted[0], extras: sorted.slice(1) };
   }
 
-  return { clamp, colorFor, remainingColor, remaining, fmtCountdown, fmtUptime, fmtAgo, fmtGB, sparkPoints, dashFor, pct, boardStatus, isWeeklyWindow, weeklyTier, primaryWindow };
+  function isFiveHourWindow(label) {
+    return /\b5\s?h\b|five[\s_-]?hour/i.test(String(label || ''));
+  }
+
+  function isFableWindow(label) {
+    return /\bfable\b/i.test(String(label || ''));
+  }
+
+  // Promote secondary bars on the AI accounts screen:
+  //  - Any provider with a 5-hour window gets a dedicated 5h bar (preferring
+  //    the same model family as the primary window when several exist).
+  //  - Claude additionally promotes its Fable weekly window to its own bar.
+  // Remaining windows stay in `remainingExtras` without duplication.
+  function secondaryBars(vendor, primary, extras) {
+    const list = Array.isArray(extras) ? extras : [];
+    const bars = [];
+    const used = new Set();
+    const primaryFamily = primary && String(primary.label || '').includes('·')
+      ? String(primary.label).split('·')[0].trim().toLowerCase()
+      : null;
+
+    const fiveHourCandidates = list.filter((w) => isFiveHourWindow(w.label));
+    if (fiveHourCandidates.length) {
+      const chosen = (primaryFamily && fiveHourCandidates.find((w) => String(w.label || '').toLowerCase().startsWith(primaryFamily))) || fiveHourCandidates[0];
+      used.add(chosen);
+      const label = primaryFamily && String(chosen.label || '').toLowerCase().startsWith(primaryFamily)
+        ? `${String(primary.label).split('·')[0].trim()} · 5h`
+        : '5h';
+      bars.push({ key: '5h', label, window: chosen });
+    }
+
+    if (String(vendor || '').toLowerCase() === 'claude') {
+      const fable = list.find((w) => !used.has(w) && isFableWindow(w.label));
+      if (fable) {
+        used.add(fable);
+        bars.push({ key: 'fable', label: 'Fable', window: fable });
+      }
+    }
+
+    const remainingExtras = list.filter((w) => !used.has(w));
+    return { bars, remainingExtras };
+  }
+
+  return { clamp, colorFor, remainingColor, remaining, fmtCountdown, fmtUptime, fmtAgo, fmtGB, sparkPoints, dashFor, pct, boardStatus, isWeeklyWindow, weeklyTier, primaryWindow, isFiveHourWindow, isFableWindow, secondaryBars };
 });
