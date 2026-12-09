@@ -25,17 +25,22 @@ function baseFixture(now = Date.now()) {
         { id: 'dictator', status: 'live', source: 'daemon', cores: 10, cpu: 21, gpu: 68, mem: 47, memUsed: 16.1, memTotal: 34.3, disk: 88, diskFree: 127, uptime: 852000, load: 2.1, topProc: 'node', topPct: 12, sampledAt: now, history: history(now, 22, 68) },
         { id: 'umac', status: 'offline', sampledAt: null, history: [] },
         { id: 'maxis', status: 'live', source: 'collector', cores: 32, cpu: 16, gpu: 38, vram: 84.6, vramUsed: 20.3, vramTotal: 24, mem: 23, memUsed: 30.6, memTotal: 134.8, disk: 11, diskFree: 1780, uptime: 6469, load: null, topProc: null, topPct: null, sampledAt: now, history: history(now, 16, 38) },
+        { id: 'liberator', status: 'offline', sampledAt: null, history: [] },
+        { id: 'rog', status: 'offline', sampledAt: null, history: [] },
+        { id: 'build1', status: 'live', source: 'collector', cores: 16, cpu: 44, gpu: null, mem: 51, memUsed: 16.4, memTotal: 32, disk: 39, diskFree: 610, uptime: 432000, load: 1.8, topProc: 'rustc', topPct: 62, sampledAt: now, history: history(now, 44) },
         { id: 'staging', status: 'live', source: 'daemon', cores: 8, cpu: 31, gpu: null, mem: 62, memUsed: 10.1, memTotal: 16, disk: 48, diskFree: 390, uptime: 864000, load: 1.4, topProc: 'node', topPct: 15, sampledAt: now, history: history(now, 31) },
       ],
       accounts: [
-        { id: 'minis-Codex', status: 'live', windows: [{ label: 'Codex · weekly', used: 100, resetAt: now + 4.5 * 86400000, main: true }, { label: 'gpt-reserve · weekly', used: 0, resetAt: now + 86400000 }], sampledAt: now },
-        { id: 'minis-Claude', status: 'auth', message: 'Open Claude Code to sign in', windows: [] },
         { id: 'dictator-Codex', status: 'live', windows: [{ label: 'Codex · weekly', used: 85, resetAt: now + 4.5 * 86400000, main: true }], sampledAt: now },
-        { id: 'dictator-Claude', status: 'stale', windows: [{ label: 'five hour', used: 91, resetAt: now + 7200000, main: true }, { label: 'seven day sonnet', used: 55, resetAt: now + 2 * 86400000 }, { label: 'seven day', used: 12, resetAt: now + 3 * 86400000 }], sampledAt: now - 400000, lastSuccessAt: now - 400000 },
+        { id: 'minis-Codex', status: 'live', windows: [{ label: 'Codex · weekly', used: 100, resetAt: now + 4.5 * 86400000, main: true }, { label: 'gpt-reserve · weekly', used: 0, resetAt: now + 86400000 }], sampledAt: now },
+        { id: 'dictator-Claude', status: 'stale', plan: 'Claude Ultra', windows: [{ label: 'five hour', used: 91, resetAt: now + 7200000, main: true }, { label: 'seven day sonnet', used: 55, resetAt: now + 2 * 86400000 }, { label: 'seven day', used: 12, resetAt: now + 3 * 86400000 }], sampledAt: now - 400000, lastSuccessAt: now - 400000 },
+        { id: 'minis-Claude', status: 'auth', message: 'Open Claude Code to sign in', windows: [] },
+        { id: 'dictator-Antigravity', status: 'live', windows: [{ label: 'Gemini · weekly', used: 65, resetAt: now + 4 * 86400000, main: true }, { label: 'Claude & GPT · weekly', used: 73, resetAt: now + 5 * 86400000 }, { label: 'Gemini · 5h', used: 4, resetAt: now + 5400000 }], sampledAt: now },
+        { id: 'dictator-Grok', status: 'live', windows: [{ label: 'Grok · weekly', used: 25, resetAt: now + 5 * 86400000, main: true }], sampledAt: now },
         { id: 'dictator-Kimi', status: 'live', windows: [{ label: 'Kimi · weekly', used: 6, resetAt: now + 5 * 86400000, main: true }, { label: '5h', used: 23, resetAt: now + 95000 }], sampledAt: now },
-        { id: 'grok', status: 'auth', message: 'Connect Grok', windows: [] },
+        { id: 'dictator-GLM', status: 'live', plan: 'max', windows: [{ label: 'GLM · weekly', used: 56, resetAt: now + 3 * 86400000, main: true }, { label: '5h', used: 0, resetAt: null }], sampledAt: now },
+        { id: 'dictator-Muse', status: 'unavailable', message: 'No active subscription', windows: [] },
       ],
-      ci: { status: 'live', sampledAt: now, scope: 'Open PRs authored by you with failing checks', jobs: [{ repo: 'rafiki270/SysMon', number: 12, url: 'https://github.com/rafiki270/SysMon/pull/12', title: 'x' }] },
     },
   };
 }
@@ -44,6 +49,8 @@ async function launch(fixture, { userdata } = {}) {
   const dir = userdata || fs.mkdtempSync(path.join(os.tmpdir(), 'sysmon-flow-'));
   fs.mkdirSync(dir, { recursive: true });
   const env = { ...process.env, SYSMON_TEST: '1', SYSMON_USERDATA: dir };
+  // Never inherit ELECTRON_RUN_AS_NODE from a host Electron harness.
+  delete env.ELECTRON_RUN_AS_NODE;
   if (fixture) {
     const fixtureFile = path.join(dir, 'fixture.json');
     fs.writeFileSync(fixtureFile, JSON.stringify(fixture));
@@ -54,7 +61,7 @@ async function launch(fixture, { userdata } = {}) {
   const errors = [];
   page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
   page.on('console', (m) => { if (m.type() === 'error') errors.push(`console: ${m.text()}`); });
-  await page.waitForSelector('[data-m]', { timeout: 20000 });
+  await page.waitForSelector('.hdr', { timeout: 20000 });
   return { app, page, errors, dir };
 }
 

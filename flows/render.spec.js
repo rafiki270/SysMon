@@ -1,8 +1,8 @@
 'use strict';
-// Every layout must boot without renderer exceptions, show real fixture
-// values for 5 machines + 6 account cards, and keep all content inside the
-// viewport at the actual target resolutions (1920x720 secondary monitor,
-// 1920x1080 primary, 1366x768 small laptop).
+// Every layout must boot without renderer exceptions:
+//  - Machine layouts (1a radial, 1b bars, 1c numerals): 8 machines, 0 accounts, 0 CI panel.
+//  - AI screen (accounts): 9 AI accounts, 0 machines, 0 CI panel.
+//  - All content fits within 1920x720, 1920x1080, and 1366x768.
 const { test, expect } = require('@playwright/test');
 const { launch, baseFixture } = require('./helpers.cjs');
 
@@ -11,28 +11,44 @@ const RESOLUTIONS = [
   { width: 1920, height: 1080 },
   { width: 1366, height: 768 },
 ];
-const LAYOUTS = ['radial', 'bars', 'numerals'];
+const MACHINE_LAYOUTS = ['radial', 'bars', 'numerals'];
 
-async function expectVisibleText(page) {
-  // Nonempty machine and account text — an empty shell is not a render.
-  await expect(page.locator('[data-m]')).toHaveCount(5);
-  await expect(page.locator('[data-a]')).toHaveCount(6);
-  // Windows PCs are labelled by name beside the Windows icon, never "WINDOWS".
-  for (const [id, label] of [['minis', 'MINIS'], ['maxis', 'MAXIS']]) {
+async function expectMachineScreen(page) {
+  await expect(page.locator('[data-m]')).toHaveCount(8);
+  await expect(page.locator('[data-a]')).toHaveCount(0);
+  await expect(page.locator('.ci')).toHaveCount(0);
+  for (const [id, label, iconName] of [
+    ['minis', 'MINIS', 'windows'],
+    ['maxis', 'MAXIS', 'windows'],
+    ['rog', 'ROG ALLY', 'windows'],
+    ['dictator', 'DICTATOR', 'apple'],
+    ['liberator', 'LIBERATOR', 'apple'],
+    ['umac', 'UMAC', 'linux'],
+    ['build1', 'BUILD1', 'linux'],
+    ['staging', 'STAGING', 'linux'],
+  ]) {
     await expect(page.locator(`[data-m="${id}"] .os`).first()).toHaveText(label);
-    await expect(page.locator(`[data-m="${id}"] .computer-icon`).first()).toHaveAttribute('data-icon', 'windows');
+    await expect(page.locator(`[data-m="${id}"] .computer-icon`).first()).toHaveAttribute('data-icon', iconName);
   }
-  await expect(page.locator('#board')).not.toContainText('WINDOWS');
-  await expect(page.locator('[data-m="dictator"] .os').first()).toHaveText('MAC');
-  await expect(page.locator('[data-m="staging"] .os').first()).toHaveText('STAGING');
+  await expect(page.locator('[data-m="build1"] .host').first()).toContainText('build1.unlikeotherai.com');
   await expect(page.locator('[data-m="staging"] .host').first()).toContainText('unlikeotherai.com');
-  await expect(page.locator('[data-a="dictator-Kimi"] .vendor').first()).toContainText('Kimi');
+  await expect(page.locator('[data-m="liberator"]').first()).toContainText('offline');
+  await expect(page.locator('[data-m="rog"]').first()).toContainText('offline');
   const cpuText = await page.locator('[data-m="minis"]').first().textContent();
   expect(cpuText).toMatch(/74/);
 }
 
-// GPU sits beside CPU in every layout (1a second gauge, 1b second bar, 1c
-// second line + smaller value); VRAM shows under RAM only where reported.
+async function expectAccountsScreen(page) {
+  await expect(page.locator('[data-a]')).toHaveCount(9);
+  await expect(page.locator('[data-m]')).toHaveCount(0);
+  await expect(page.locator('.ci')).toHaveCount(0);
+  await expect(page.locator('[data-a="dictator-Antigravity"] .vendor')).toContainText('Antigravity');
+  await expect(page.locator('[data-a="dictator-Grok"] .vendor')).toContainText('Grok');
+  await expect(page.locator('[data-a="dictator-Kimi"] .vendor')).toContainText('Kimi Code');
+  await expect(page.locator('[data-a="dictator-GLM"] .vendor')).toContainText('Claude (GLM)');
+  await expect(page.locator('[data-a="dictator-Muse"] .vendor')).toContainText('Muse Code');
+}
+
 async function expectGpu(page, layout) {
   const gpu = { minis: 12, dictator: 68, maxis: 38 };
   for (const [id, v] of Object.entries(gpu)) {
@@ -47,7 +63,7 @@ async function expectGpu(page, layout) {
     if (layout === 'bars') {
       const bars = await row.locator('.bar').evaluateAll((els) => els.map((e) => ({ top: e.getBoundingClientRect().top, fill: e.firstElementChild.style.width })));
       expect(bars.length).toBe(2);
-      expect(bars[1].top).toBeGreaterThan(bars[0].top); // GPU bar below the CPU bar
+      expect(bars[1].top).toBeGreaterThan(bars[0].top);
       expect(bars[1].fill).toBe(`${v}%`);
     }
     if (layout === 'numerals') {
@@ -56,22 +72,20 @@ async function expectGpu(page, layout) {
       expect(sizes[0]).toBeLessThan(sizes[1]);
     }
   }
-  // offline host: no invented GPU value
   const umac = page.locator('[data-m="umac"]').first();
   await expect(umac.locator(layout === 'radial' ? '[data-f="gpuGaugeN"]' : '[data-f="gpuN"]')).toHaveText('—');
-  // VRAM directly under the RAM figures, only on Maxis
   const maxisMem = page.locator('[data-m="maxis"] .mstat').first();
   await expect(maxisMem.locator('[data-f="vramPct"]')).toHaveText('VRAM 85%');
   await expect(maxisMem.locator('[data-f="vramGB"]')).toHaveText('20.3 / 24.0 GB');
   const order = await maxisMem.evaluate((d) => [d.querySelector('[data-f="memSub"]').getBoundingClientRect().bottom, d.querySelector('[data-f="vramPct"]').getBoundingClientRect().top]);
   expect(order[1]).toBeGreaterThanOrEqual(order[0] - 1);
-  for (const id of ['minis', 'dictator', 'umac']) await expect(page.locator(`[data-m="${id}"] [data-f="vramPct"]`).first()).toHaveText('');
+  for (const id of ['minis', 'dictator', 'umac', 'build1']) await expect(page.locator(`[data-m="${id}"] [data-f="vramPct"]`).first()).toHaveText('');
 }
 
 async function expectWithinViewport(page, width, height) {
   const offenders = await page.evaluate(([w, h]) => {
     const bad = [];
-    const sels = ['.hdr', '.ci', '.switch', '.clock', '[data-m]', '[data-a]', '[data-f="reset"]'];
+    const sels = ['.hdr', '.switch', '.clock', '[data-m]', '[data-a]', '[data-f="reset"]'];
     for (const sel of sels) {
       for (const e of document.querySelectorAll(sel)) {
         const r = e.getBoundingClientRect();
@@ -81,7 +95,6 @@ async function expectWithinViewport(page, width, height) {
         }
       }
     }
-    // Horizontal clipping hidden by overflow:hidden still shows in scrollWidth.
     for (const e of document.querySelectorAll('#board > *')) {
       if (e.scrollWidth > e.clientWidth + 2) bad.push(`scroll-clip ${e.className} ${e.scrollWidth}>${e.clientWidth}`);
     }
@@ -91,21 +104,24 @@ async function expectWithinViewport(page, width, height) {
 }
 
 for (const res of RESOLUTIONS) {
-  test(`all layouts render within ${res.width}x${res.height}`, async () => {
+  test(`all four screens render cleanly within ${res.width}x${res.height}`, async () => {
     const { app, page, errors } = await launch(baseFixture());
     try {
       await page.setViewportSize(res);
-      for (const layout of LAYOUTS) {
+      for (const layout of MACHINE_LAYOUTS) {
         await page.click(`[data-testid="layout-${layout}"]`);
         await expect(page.locator('#board')).toHaveClass(new RegExp(`lay-${layout}`));
-        await expectVisibleText(page);
+        await expectMachineScreen(page);
         await expectGpu(page, layout);
         await expectWithinViewport(page, res.width, res.height);
-        // compact switch stays at the top right corner with a readable clock
         const sw = await page.locator('.switch').first().boundingBox();
         expect(sw.x + sw.width).toBeLessThanOrEqual(res.width);
         await expect(page.locator('.clock').first()).toContainText(/\d{2}:\d{2}:\d{2}/);
       }
+      await page.click('[data-testid="layout-accounts"]');
+      await expect(page.locator('#board')).toHaveClass(/lay-accounts/);
+      await expectAccountsScreen(page);
+      await expectWithinViewport(page, res.width, res.height);
       expect(errors).toEqual([]);
     } finally {
       await app.close();
@@ -116,14 +132,19 @@ for (const res of RESOLUTIONS) {
 test('no fake zeros: unavailable values render as em-dash, real zero stays 0', async () => {
   const { app, page, errors } = await launch(baseFixture());
   try {
+    await expect(page.locator('[data-m="umac"]').first()).toContainText('offline');
+    await expect(page.locator('[data-m="liberator"]').first()).toContainText('offline');
+    await expect(page.locator('[data-m="rog"]').first()).toContainText('offline');
+    await page.click('[data-testid="layout-accounts"]');
     const minis = page.locator('[data-a="minis-Codex"]').first();
-    await expect(minis.locator('[data-f="usedN"]')).toHaveText('0% left'); // fully used weekly quota
-    await expect(minis).toContainText('gpt-reserve · weekly 100% left'); // real zero used = everything left
+    await expect(minis.locator('[data-f="usedN"]')).toHaveText('0% left');
+    await expect(minis).toContainText('gpt-reserve · weekly 100% left');
     const claude = page.locator('[data-a="minis-Claude"]').first();
-    await expect(claude).toContainText('—'); // auth: no invented percentage
+    await expect(claude).toContainText('—');
     await expect(claude).not.toContainText('% left');
-    const umac = page.locator('[data-m="umac"]').first();
-    await expect(umac).toContainText('offline');
+    const muse = page.locator('[data-a="dictator-Muse"]').first();
+    await expect(muse).toContainText('No active subscription');
+    await expect(muse).not.toContainText('% left');
     expect(errors).toEqual([]);
   } finally {
     await app.close();

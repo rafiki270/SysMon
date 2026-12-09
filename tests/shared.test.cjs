@@ -72,15 +72,22 @@ test('primaryWindow headlines the weekly quota over main/more-used short windows
   ]);
   assert.strictEqual(claude.primary.label, 'seven day');
   // Claude: the overall seven-day bucket headlines over model-specific
-  // weekly sub-limits, which stay visible as secondary details.
+  // weekly sub-limits (sonnet, opus, fable), which stay visible as secondary details.
   const claudeModels = F.primaryWindow([
     { label: 'five hour', used: 91, main: true },
     { label: 'seven day sonnet', used: 96 },
     { label: 'seven day opus', used: 70 },
+    { label: 'seven day fable', used: 80 },
     { label: 'seven day', used: 40 },
   ]);
   assert.strictEqual(claudeModels.primary.label, 'seven day');
-  assert.deepStrictEqual(claudeModels.extras.map((w) => w.label), ['seven day sonnet', 'seven day opus', 'five hour']);
+  assert.deepStrictEqual(claudeModels.extras.map((w) => w.label), ['seven day sonnet', 'seven day fable', 'seven day opus', 'five hour']);
+  // Monthly beats short 5h window when no weekly window is reported (e.g. Kimi).
+  const kimiMonthly = F.primaryWindow([
+    { label: '5h', used: 10 },
+    { label: 'month_total', used: 3 },
+  ]);
+  assert.strictEqual(kimiMonthly.primary.label, 'month_total');
   // Codex: weekly main beats a hypothetical hotter short reserve.
   const codex = F.primaryWindow([
     { label: 'Codex · 5h', used: 88 },

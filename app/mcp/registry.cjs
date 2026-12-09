@@ -8,8 +8,7 @@ const { z } = require('zod');
 
 const VERSION = require('../../package.json').version;
 
-// Defense in depth: Monitor.state never contains credentials (provider
-// cookies/tokens live in the Electron session, never in state), but strip any
+// Defense in depth: Monitor.state never contains credentials, but strip any
 // sensitively-named key anyway so a future field can never leak by accident.
 const SENSITIVE_KEY = /token|secret|password|credential|cookie|session|api[-_]?key|authorization/i;
 function sanitize(value) {
@@ -33,25 +32,22 @@ const resourceResult = (uri, data) => ({ contents: [{ uri, mimeType: 'applicatio
 
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 
-// Builds a fresh McpServer bound to the given Monitor. A new instance per
-// session keeps per-connection state isolated; all of them read the same
-// live Monitor.state object.
 function createMcpServer(monitor) {
   const server = new McpServer(
     { name: 'sysmon', version: VERSION },
-    { instructions: 'Read-only SysMon operations monitor: machine telemetry (CPU/GPU/VRAM/memory/disk/uptime/top process/history), subscription account quota windows (used/limit as percent and GB, resets, sampled/last-success times, live/stale/offline/auth state), and failing CI pull requests. All values are the app\'s own shared state; nothing is re-polled or fabricated.' },
+    { instructions: 'Read-only SysMon operations monitor: machine telemetry (CPU/GPU/VRAM/memory/disk/uptime/top process/history) and AI subscription account quota windows (used/limit, resets, sampled/last-success times, live/stale/offline/auth state). All values are the app\'s own shared state; nothing is re-polled or fabricated.' },
   );
 
   server.registerTool('get_stats', {
     title: 'Full monitor snapshot',
-    description: 'Complete SysMon state: every machine (all metrics and CPU/GPU history), every account quota window with resets and staleness, CI results, and updatedAt. Read-only.',
+    description: 'Complete SysMon state: every machine (all metrics and CPU/GPU history), every AI account quota window with resets and staleness, and updatedAt. Read-only.',
     annotations: READ_ONLY,
   }, async () => toolResult(snapshot(monitor)));
 
   server.registerTool('get_machines', {
     title: 'Machine telemetry',
     description: 'Per-machine telemetry: status (live/stale/offline/connecting), cpu/gpu/mem/disk raw percentages, VRAM where reported, memory/disk GB, uptime, top process, 60s CPU history, sampled/last-success times, source. Optionally filter by machine id.',
-    inputSchema: { id: z.string().optional().describe('Machine id, e.g. "minis", "dictator", "umac", "maxis". Omit for all machines.') },
+    inputSchema: { id: z.string().optional().describe('Machine id, e.g. "minis", "dictator", "umac", "maxis", "liberator", "rog", "build1", "staging". Omit for all machines.') },
     annotations: READ_ONLY,
   }, async ({ id } = {}) => {
     const machines = snapshot(monitor).machines;
@@ -60,11 +56,11 @@ function createMcpServer(monitor) {
 
   server.registerTool('get_accounts', {
     title: 'Account quota windows',
-    description: 'Subscription account readings: every quota window (used/limit as raw percent or GB, window label, reset time), status (live/stale/unavailable/auth/connecting), sampledAt/lastSuccessAt, host and vendor. Filter by id, host, or vendor.',
+    description: 'AI subscription account readings: every quota window (used/limit, window label, reset time), status (live/stale/unavailable/auth/connecting), sampledAt/lastSuccessAt, host and vendor. Filter by id, host, or vendor.',
     inputSchema: {
       id: z.string().optional().describe('Account id, e.g. "dictator-Codex".'),
-      host: z.string().optional().describe('Host the account is read from, e.g. "minis".'),
-      vendor: z.string().optional().describe('Vendor name, e.g. "Codex", "Claude", "Kimi", "Grok".'),
+      host: z.string().optional().describe('Host the account is read from, e.g. "dictator" or "minis".'),
+      vendor: z.string().optional().describe('Vendor name, e.g. "Codex", "Claude", "Antigravity", "Grok", "Kimi", "GLM", "Muse".'),
     },
     annotations: READ_ONLY,
   }, async ({ id, host, vendor } = {}) => {
@@ -75,15 +71,9 @@ function createMcpServer(monitor) {
     return toolResult(accounts);
   });
 
-  server.registerTool('get_ci', {
-    title: 'Failing CI pull requests',
-    description: 'CI status: open pull requests with failing checks (repo, number, url, title), scope, sampledAt, truncation flag, and live/stale/unavailable state. Read-only.',
-    annotations: READ_ONLY,
-  }, async () => toolResult(snapshot(monitor).ci));
-
   server.registerResource('snapshot', 'sysmon://snapshot', {
     title: 'Full monitor snapshot',
-    description: 'The complete live SysMon state as JSON (machines, accounts, CI, updatedAt).',
+    description: 'The complete live SysMon state as JSON (machines, accounts, updatedAt).',
     mimeType: 'application/json',
   }, async (uri) => resourceResult(uri.href, snapshot(monitor)));
 
@@ -109,7 +99,7 @@ function createMcpServer(monitor) {
 
   server.registerResource('accounts', 'sysmon://accounts', {
     title: 'All accounts',
-    description: 'Every subscription account card with all quota windows, resets, and staleness.',
+    description: 'Every AI subscription account card with all quota windows, resets, and staleness.',
     mimeType: 'application/json',
   }, async (uri) => resourceResult(uri.href, snapshot(monitor).accounts));
 
@@ -126,12 +116,6 @@ function createMcpServer(monitor) {
     if (!account) throw new Error(`Unknown account id: ${id}`);
     return resourceResult(uri.href, account);
   });
-
-  server.registerResource('ci', 'sysmon://ci', {
-    title: 'CI results',
-    description: 'Open pull requests with failing checks and CI sampling state.',
-    mimeType: 'application/json',
-  }, async (uri) => resourceResult(uri.href, snapshot(monitor).ci));
 
   return server;
 }

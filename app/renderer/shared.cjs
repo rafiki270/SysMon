@@ -97,10 +97,14 @@
   }
 
   // Among weekly windows the provider's overall bucket headlines; model-
-  // specific weekly sub-limits ("seven day sonnet", "… opus") are extras.
+  // specific weekly sub-limits ("seven day sonnet", "… opus", "… fable") are
+  // extras. Monthly buckets (e.g. Kimi month_total) outrank short 5h windows
+  // when no weekly bucket is reported.
   function weeklyTier(w) {
-    if (!isWeeklyWindow(w.label)) return 0;
-    return /sonnet|opus|haiku/i.test(String(w.label)) ? 1 : 2;
+    const label = String(w.label || '');
+    if (isWeeklyWindow(label)) return /sonnet|opus|haiku|fable/i.test(label) ? 2 : 3;
+    if (/month/i.test(label)) return 1;
+    return 0;
   }
 
   // Pick the primary window: the weekly quota always headlines; shorter

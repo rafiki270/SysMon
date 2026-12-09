@@ -6,8 +6,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { layouts, loadSettings, saveSettings, chooseDisplay, resolvePlacement, fitWindowBounds } = require('../app/settings.cjs');
 
-test('layouts are the three handover designs', () => {
-  assert.deepStrictEqual(layouts, ['radial', 'bars', 'numerals']);
+test('layouts include the three machine boards plus the AI accounts screen', () => {
+  assert.deepStrictEqual(layouts, ['radial', 'bars', 'numerals', 'accounts']);
 });
 
 test('loadSettings defaults to radial and null display on missing/corrupt file', () => {

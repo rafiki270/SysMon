@@ -59,19 +59,23 @@ test('secondary display is the default target, explicit selection and hotplug fo
   }
 });
 
-test('board fits six account cards and five machines within the actual viewport', async () => {
+test('board fits eight machines on machine screens and nine accounts on AI screen within the viewport', async () => {
   const { app, page, errors } = await launch(baseFixture());
   try {
-    // Ask for the real secondary-monitor geometry; the OS may clamp smaller.
     await page.setViewportSize({ width: 1920, height: 720 });
     const view = await page.evaluate(() => ({ w: window.innerWidth, h: window.innerHeight }));
-    for (const layout of ['radial', 'bars', 'numerals']) {
+    for (const layout of ['radial', 'bars', 'numerals', 'accounts']) {
       await page.click(`[data-testid="layout-${layout}"]`);
-      await expect(page.locator('[data-a]')).toHaveCount(6);
-      await expect(page.locator('[data-m]')).toHaveCount(5);
+      if (layout === 'accounts') {
+        await expect(page.locator('[data-a]')).toHaveCount(9);
+        await expect(page.locator('[data-m]')).toHaveCount(0);
+      } else {
+        await expect(page.locator('[data-m]')).toHaveCount(8);
+        await expect(page.locator('[data-a]')).toHaveCount(0);
+      }
       const offenders = await page.evaluate(() => {
         const bad = [];
-        for (const e of document.querySelectorAll('[data-a], [data-m], .ci, .hdr, .ci-hdr')) {
+        for (const e of document.querySelectorAll('[data-a], [data-m], .hdr')) {
           const r = e.getBoundingClientRect();
           if (r.right > window.innerWidth + 1 || r.bottom > window.innerHeight + 1 || r.left < -1 || r.top < -1) {
             bad.push(`${e.dataset.a || e.dataset.m || e.className} ${Math.round(r.right)}x${Math.round(r.bottom)}`);

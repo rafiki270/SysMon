@@ -1,33 +1,41 @@
-// Aggregates machine telemetry (daemon-over-SSH-tunnel, local collector),
-// account rate-limit readings (SSH stdin collector / local), and failing CI
+// Aggregates machine telemetry (daemon-over-SSH-tunnel, local collector) and
+// AI account rate-limit readings (T3-matching local / SSH stdin collectors)
 // into one published state. Never fabricates values: failed reads preserve the
 // last valid reading and mark it stale; hosts never reached stay offline.
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const { spawn, execFile } = require('node:child_process');
-const { promisify } = require('node:util');
+const { spawn } = require('node:child_process');
 const EventEmitter = require('node:events');
 const collector = require('./collector.cjs');
 const { HostLink } = require('./link.cjs');
 
 const hosts = [
-  { id: 'minis', name: 'Minis', os: 'WINDOWS', address: '192.168.1.215', ssh: 'ondre@Minis.local', fallback: 'ondre@192.168.1.215', localPort: 17378 },
+  { id: 'minis', name: 'Minis', os: 'WINDOWS', address: '192.168.1.165', ssh: 'ondre@Minis.local', fallback: 'ondre@192.168.1.165', localPort: 17378 },
   { id: 'dictator', name: 'dictator', os: 'MAC', address: '192.168.1.229', ssh: 'dictator@dictator.local', fallback: 'dictator@192.168.1.229', localPort: 17379 },
   { id: 'umac', name: 'umac', os: 'LINUX', address: '192.168.1.192', ssh: 'umac@umac.local', fallback: 'umac@192.168.1.192', localPort: 17380 },
-  { id: 'maxis', name: 'Maxis', os: 'WINDOWS', address: '192.168.1.197', ssh: 'ondre@Maxis.local', fallback: 'ondre@192.168.1.197', localPort: 17381 },
-  { id: 'staging', name: 'Staging', os: 'LINUX', address: 'unlikeotherai.com', ssh: 'nessie-hetzner', localPort: 17382 },
+  { id: 'maxis', name: 'Maxis', os: 'WINDOWS', address: '192.168.1.90', ssh: 'ondre@Maxis.local', fallback: 'ondre@192.168.1.90', localPort: 17381 },
+  { id: 'liberator', name: 'Liberator', os: 'MAC', address: '192.168.1.182', ssh: 'pro@liberator.local', fallback: 'pro@192.168.1.182', localPort: 17383 },
+  { id: 'rog', name: 'ROG Ally', os: 'WINDOWS', address: '192.168.1.231', ssh: 'ondre@192.168.1.231', localPort: 17384 },
+  { id: 'build1', name: 'build1', os: 'LINUX', address: 'build1.unlikeotherai.com', ssh: 'root@build1.unlikeotherai.com', fallback: 'root@195.242.153.21', localPort: 17385 },
+  { id: 'staging', name: 'Staging', os: 'LINUX', address: 'unlikeotherai.com', ssh: 'nessie-hetzner', fallback: 'root@178.105.82.46', localPort: 17382 },
 ];
-const ACCOUNT_HOSTS = ['minis', 'dictator']; // remaining hosts show machine metrics only
+
+// Deduplicated AI accounts per owning host (remaining machines share subscriptions
+// or run build/staging workloads only).
+const HOST_ACCOUNTS = {
+  dictator: ['Codex', 'Claude', 'Antigravity', 'Grok', 'Kimi', 'GLM', 'Muse'],
+  minis: ['Codex', 'Claude'],
+};
+const ACCOUNT_HOSTS = Object.keys(HOST_ACCOUNTS);
 const STALE_AFTER_MS = 12000;
 const source = fs.readFileSync(path.join(__dirname, 'collector.cjs'), 'utf8');
 
-// The app can run on any of the four development machines: decide which host is local by
-// hostname first, then by platform, instead of assuming Windows.
+// Decide which host is local by hostname first, then by platform.
 function detectLocalId({ platform = os.platform(), hostname = os.hostname() } = {}) {
   const hn = String(hostname).toLowerCase().replace(/\.(local|lan)$/, '');
-  const byName = hosts.find(h => h.id === hn || h.name.toLowerCase() === hn);
+  const byName = hosts.find(h => h.id === hn || h.name.toLowerCase() === hn || (h.id === 'build1' && hn === 'build-1'));
   if (byName) return byName.id;
   return { win32: 'minis', darwin: 'dictator', linux: 'umac' }[platform] || null;
 }
@@ -67,17 +75,12 @@ class Monitor extends EventEmitter {
   constructor({ log = () => {}, inject, readAccounts } = {}) {
     super();
     this.log = log;
-    this.inject = inject; // test hook: {machines, accounts, ci} applied in start()
+    this.inject = inject; // test hook: {machines, accounts} applied in start()
     this.readAccounts = readAccounts || null; // test hook: replaces local/ssh reads
     this.localId = detectLocalId();
     this.state = {
       machines: hosts.map(h => ({ ...h, local: h.id === this.localId, status: 'connecting', sampledAt: null, history: [] })),
-      accounts: [
-        ...ACCOUNT_HOSTS.flatMap(host => ['Codex', 'Claude'].map(vendor => ({ id: `${host}-${vendor}`, host, vendor, status: 'connecting', windows: [] }))),
-        { id: 'dictator-Kimi', host: 'dictator', vendor: 'Kimi', status: 'connecting', windows: [] },
-        { id: 'grok', host: 'web', vendor: 'Grok', status: 'auth', message: 'Connect Grok', windows: [] },
-      ],
-      ci: { status: 'connecting', jobs: [], sampledAt: null },
+      accounts: ACCOUNT_HOSTS.flatMap(host => HOST_ACCOUNTS[host].map(vendor => ({ id: `${host}-${vendor}`, host, vendor, status: 'connecting', windows: [] }))),
       updatedAt: null,
     };
     this.stopped = false;
@@ -135,19 +138,19 @@ class Monitor extends EventEmitter {
     if (this.accountBusy.has(host.id)) { this.scheduleAccounts(host); return; }
     if ((this.accountNext[host.id] || 0) > Date.now()) { this.scheduleAccounts(host); return; }
     this.accountBusy.add(host.id);
-    // Consume any refresh marker up front: this read IS the requested
-    // refresh. Only a refresh requested DURING the await below queues
-    // another read; otherwise the deadline advances to the normal interval.
     this.accountNext[host.id] = -1; // read in flight
+    const vendors = HOST_ACCOUNTS[host.id] || [];
     try {
-      const result = this.readAccounts ? await this.readAccounts(host) : (host.id === this.localId ? await collector.accounts() : await sshCollect(host, 'accounts'));
+      const result = this.readAccounts
+        ? await this.readAccounts(host)
+        : (host.id === this.localId
+          ? await collector.accounts({}, vendors)
+          : await sshCollect(host, `accounts:${vendors.join(',')}`));
       for (const r of result) {
         const i = this.state.accounts.findIndex(a => a.host === host.id && a.vendor === r.vendor);
         if (i >= 0) this.state.accounts[i] = { ...this.state.accounts[i], ...reconcileAccount(this.state.accounts[i], r) };
       }
       const retry = Math.max(0, ...result.map(r => r.retryAfter || 0));
-      // 0 here means a refresh arrived during the read: keep it so exactly
-      // one extra read runs, which then advances the deadline normally.
       if (this.accountNext[host.id] !== 0) this.accountNext[host.id] = Date.now() + Math.max(120, retry) * 1000;
     } catch {
       if (this.accountNext[host.id] !== 0) this.accountNext[host.id] = Date.now() + 120000;
@@ -156,8 +159,6 @@ class Monitor extends EventEmitter {
     this.accountBusy.delete(host.id);
     this.publish();
     if (this.accountNext[host.id] === 0) {
-      // Service the queued refresh promptly: replace any pending wake-up
-      // with an immediate one (still exactly one pending timer per host).
       const pending = this.accountTimers.get(host.id);
       if (pending) { clearTimeout(pending); this.timers.delete(pending); this.accountTimers.delete(host.id); }
       this.scheduleAccounts(host, 0);
@@ -171,23 +172,11 @@ class Monitor extends EventEmitter {
   refreshAccounts(hostId) {
     if (this.stopped || !this.started) return;
     const host = hosts.find(h => h.id === hostId);
-    if (!host || !ACCOUNT_HOSTS.includes(host.id)) return; // no account cards there
+    if (!host || !ACCOUNT_HOSTS.includes(host.id)) return;
     this.accountNext[host.id] = 0;
     const pending = this.accountTimers.get(host.id);
     if (pending) { clearTimeout(pending); this.timers.delete(pending); this.accountTimers.delete(host.id); }
     this.scheduleAccounts(host, 0);
-  }
-  async ci() {
-    if (this.stopped) return;
-    try {
-      const { stdout } = await promisify(execFile)('gh', ['api', '/search/issues?q=is:pr+is:open+author:@me+status:failure&per_page=50'], { timeout: 20000, windowsHide: true, maxBuffer: 2e6 });
-      const result = JSON.parse(stdout);
-      this.state.ci = { status: 'live', sampledAt: Date.now(), scope: 'Open PRs authored by you with failing checks', jobs: result.items.map(i => ({ repo: i.repository_url.split('/').slice(-2).join('/'), number: i.number, url: i.html_url, title: i.title })), truncated: result.total_count > result.items.length };
-    } catch {
-      this.state.ci = { ...this.state.ci, status: this.state.ci.sampledAt ? 'stale' : 'unavailable', message: 'GitHub CLI unavailable or not signed in' };
-    }
-    this.publish();
-    this.later(() => this.ci(), 60000);
   }
   watchdog() {
     if (this.stopped) return;
@@ -197,16 +186,10 @@ class Monitor extends EventEmitter {
     }
     this.later(() => this.watchdog(), 4000);
   }
-  setGrok(r) {
-    const i = this.state.accounts.findIndex(a => a.id === 'grok');
-    this.state.accounts[i] = { ...this.state.accounts[i], ...reconcileAccount(this.state.accounts[i], r) };
-    this.publish();
-  }
   start() {
     this.started = true;
     hosts.forEach(h => this.startHost(h));
-    hosts.filter(h => ACCOUNT_HOSTS.includes(h.id)).forEach(h => this.accounts(h)); // The others share a subscription; no duplicate account cards.
-    this.ci();
+    hosts.filter(h => ACCOUNT_HOSTS.includes(h.id)).forEach(h => this.accounts(h));
     this.watchdog();
   }
   stop() {
@@ -218,4 +201,4 @@ class Monitor extends EventEmitter {
     this.links = [];
   }
 }
-module.exports = { Monitor, hosts, sshCollect, reconcileAccount, detectLocalId, remoteCommand, STALE_AFTER_MS };
+module.exports = { Monitor, hosts, HOST_ACCOUNTS, ACCOUNT_HOSTS, sshCollect, reconcileAccount, detectLocalId, remoteCommand, STALE_AFTER_MS };

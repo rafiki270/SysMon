@@ -2,7 +2,7 @@
   "name": "sysmon",
   "version": "1.0.0",
   "private": true,
-  "description": "Five-machine fullscreen operations and subscription monitor",
+  "description": "Eight-machine fullscreen operations board and dedicated AI accounts monitor",
   "author": "Ondrej Rafaj",
   "main": "app/main.cjs",
   "scripts": {
