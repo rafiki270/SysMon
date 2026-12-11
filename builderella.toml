@@ -15,41 +15,38 @@ steps = [
 
 [recipes.flutter]
 hosts = ["any"]
-requires = ["flutter>=3.44"]
-inputs = ["mobile"]
-cwd = "mobile"
+requires = ["node>=24", "git"]
+inputs = ["mobile", "scripts/flutter.cjs"]
 cpu = 2
 memory = "3GiB"
 timeout = "15m"
 steps = [
-  { name = "packages", run = ["flutter", "pub", "get", "--enforce-lockfile"] },
-  { name = "analyze", needs = ["packages"], run = ["flutter", "analyze", "--no-pub"] },
-  { name = "test", needs = ["packages"], run = ["flutter", "test", "--no-pub"] },
+  { name = "packages", run = ["node", "scripts/flutter.cjs", "pub", "get", "--enforce-lockfile"] },
+  { name = "analyze", needs = ["packages"], run = ["node", "scripts/flutter.cjs", "analyze", "--no-pub"] },
+  { name = "test", needs = ["packages"], run = ["node", "scripts/flutter.cjs", "test", "--no-pub"] },
 ]
 
 [recipes.android]
 hosts = ["any"]
-requires = ["flutter>=3.44", "android-sdk"]
-inputs = ["mobile"]
-cwd = "mobile"
+requires = ["node>=24", "git", "android-sdk", "jdk>=17"]
+inputs = ["mobile", "scripts/flutter.cjs"]
 cpu = 3
 memory = "6GiB"
 disk = "10GiB"
 timeout = "35m"
 artifacts = ["mobile/build/app/outputs/flutter-apk/app-debug.apk"]
-run = ["flutter", "build", "apk", "--debug"]
+run = ["node", "scripts/flutter.cjs", "build", "apk", "--debug"]
 
 [recipes.iphone]
 hosts = ["macos"]
-requires = ["flutter>=3.44", "xcode>=26"]
-inputs = ["mobile"]
-cwd = "mobile"
+requires = ["node>=24", "git", "xcode>=26"]
+inputs = ["mobile", "scripts/flutter.cjs"]
 cpu = 3
 memory = "6GiB"
 disk = "12GiB"
 timeout = "35m"
 artifacts = ["mobile/SysMon-iphoneos-unsigned.zip"]
 steps = [
-  { name = "build", run = ["flutter", "build", "ios", "--release", "--no-codesign"] },
-  { name = "archive", needs = ["build"], run = ["ditto", "-c", "-k", "--keepParent", "build/ios/iphoneos/Runner.app", "SysMon-iphoneos-unsigned.zip"] },
+  { name = "build", run = ["node", "scripts/flutter.cjs", "build", "ios", "--release", "--no-codesign"] },
+  { name = "archive", cwd = "mobile", needs = ["build"], run = ["ditto", "-c", "-k", "--keepParent", "build/ios/iphoneos/Runner.app", "SysMon-iphoneos-unsigned.zip"] },
 ]
