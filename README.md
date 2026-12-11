@@ -1,29 +1,42 @@
 # SysMon
 
-Full-screen operations board (Electron) for eight machines and a dedicated AI
-accounts screen covering nine accounts. Dark green ops-board styling, three
-machine-only layouts (`1a` radial rows, `1b` bar columns, `1c` big numerals
-with real 60 s CPU and GPU sparklines), one dedicated `AI` accounts screen,
-unified date/clock header, and system tray.
+SysMon shows machine telemetry and AI account usage. The Electron desktop app and
+the Flutter Android and iOS apps read from the same independently running server.
+
+## Run the server
+
+Node.js 24 or later is required. Install with `npm ci` and run `npm run server`
+under the user account that owns the provider sign-ins. The desktop app also
+starts a local server if needed. Quitting the desktop app leaves the server running.
+
+The dashboard API defaults to `http://127.0.0.1:7740`. To connect another device,
+start the server with these environment variables:
+
+| Variable | Value |
+|----------|-------|
+| `SYSMON_DASHBOARD_HOST` | `0.0.0.0` for the LAN listener |
+| `SYSMON_DASHBOARD_CERT` | Path to the server TLS certificate in PEM format |
+| `SYSMON_DASHBOARD_KEY` | Path to the matching private key |
+| `SYSMON_DASHBOARD_PUBLIC_URL` | HTTPS origin clients can reach, for example `https://dictator.local:7740` |
+| `SYSMON_USERDATA` | Optional directory for configuration and the owner-only access tokens |
+
+Open **SET → SysMon server → Copy connection code** on the server computer.
+Paste the code into **SET** on another desktop or in Flutter. The code grants
+access to the board and account management and pins the server certificate.
+For an independently managed service, use your OS service manager to run
+`node app/server.cjs` with the same environment.
 
 ## Architecture
 
-- `app/` — Electron main process, preload bridge, monitor, collector, link.
-  - `main.cjs` — window/display placement, tray, IPC.
-  - `monitor.cjs` — aggregates machine telemetry + account readings; failed
-    reads preserve the last valid reading as **stale**; hosts never reached
-    stay **offline**. No fabricated values.
-  - `collector.cjs` — T3-matching per-provider account readers and local
-    machine metrics. Runs locally for the machine the app is on, or over SSH
-    stdin on the remote hosts (no remote install needed for accounts).
-  - `link.cjs` — SSH tunnel management to the remote telemetry daemons
-    (loopback-to-loopback, reconnect/backoff, stale watchdog).
-- `daemon/` — tiny dependency-free Node telemetry daemon (CPU/GPU/mem/disk/
-  uptime/top process every ~3 s, 60 s CPU/GPU history) serving WebSocket on
-  **127.0.0.1:7737 only**. See `daemon/README.md`.
-- `app/renderer/` — the four screens (`1a`, `1b`, `1c`, `AI`). Values are
-  inserted with `textContent`/`createElement` only; remote strings are never
-  treated as markup.
+- `app/server.cjs` owns polling, account configuration, and the dashboard and MCP endpoints.
+- `app/main.cjs` and `app/renderer/` manage the desktop window, tray and board.
+- `mobile/` contains the Flutter app. Phones use portrait. Android tablets and iPads
+  use the desktop grid in landscape and stack panels in portrait.
+- `app/monitor.cjs`, `app/collector.cjs` and `app/link.cjs` collect telemetry and quotas.
+  Failed reads keep the last good reading with a stale status. Machines never
+  reached remain offline.
+- `daemon/` contains the separate host telemetry daemon. It binds
+  `127.0.0.1:7737`. Remote desktop telemetry uses the existing SSH tunnel.
 
 ## Hosts
 
@@ -42,23 +55,22 @@ Every machine is labelled by name beside its OS icon (Windows, Apple, Linux).
 Offline machines (such as Liberator and ROG Ally when powered off) remain
 explicitly `offline` with `—` values until reachable.
 
-## AI accounts screen (T3 usage process)
+## AI accounts and usage
 
-All AI accounts live on the dedicated **AI** screen (`layout: 'accounts'`),
-removed from the three machine layouts (`1a`, `1b`, `1c`):
+SysMon discovers provider instances and subscription quota sources from the
+local T3 Code server. On the host it uses the `t3` CLI to obtain a short-lived
+session with `orchestration:read` and `diagnostics:read`. Set `T3CODE_HOME`
+or `SYSMON_T3_CLI` if T3 uses a different local directory or launcher.
 
-1. **Codex** (`dictator`, `minis`) — `codex app-server` JSON-RPC `account/rateLimits/read`.
-2. **Claude** (`dictator`, `minis`) — `claude` CLI stream-json `get_usage` control request (same process as T3, handling `seven_day`, `five_hour`, `model_scoped` such as Fable, and spend budgets, with OAuth `/api/oauth/usage` fallback). Expired/signed-out accounts expose a `Sign in` / `Renew sign-in` terminal launcher.
-3. **Antigravity** (`dictator`) — T3 `retrieveUserQuotaSummary` / `fetchAvailableModels` against `daily-cloudcode-pa.googleapis.com` and `cloudcode-pa.googleapis.com` using the local OAuth token (`acp_token.json`, `antigravity-oauth-token`, or macOS keyring `gemini`/`antigravity`).
-4. **Grok** (`dictator`) — T3 billing API `GET https://cli-chat-proxy.grok.com/v1/billing?format=credits` using `~/.grok/auth.json`.
-5. **Kimi Code** (`dictator`) — `GET https://api.kimi.com/coding/v1/usages` using `~/.kimi-code/credentials/kimi-code.json` (with `KIMI_API_KEY` / `~/.kimix/token` / `config.toml` fallbacks).
-6. **Claude (GLM)** (`dictator`) — Z.ai GLM Coding Plan `GET https://api.z.ai/api/monitor/usage/quota/limit` using `~/.claude-glm/settings.json` (`apiKeyHelper`) or `ZAI_CODING_PLAN_API_KEY`.
-7. **Muse Code** (`dictator`) — `muse serve --disable-shell --disable-write --no-session-log` MSP `usage/refresh` (`experimentalApi: true`) + `account/read`, reporting active subscription windows or truthful `"No active subscription"`.
+The **AI** screen shows each published quota window, plus the last 30 days of
+tokens and priced cost by provider and model from T3 Code's usage report.
+Models with incomplete pricing are marked. If T3 has no quota for an existing
+default account, SysMon uses its host quota reader when a reading is available.
+Provider credentials and T3 sessions stay on the server.
 
-Every card headlines its primary weekly (or monthly) quota as **percent
-remaining** (`N% left`), with scarcity colors (green plenty, amber/red little).
-Raw `used` values stay untouched in `Monitor.state` for MCP consumers.
-Credentials are read locally and never logged, printed, or sent to the renderer.
+Use **SET** on either client to enable or hide discovered accounts, change their
+labels, add or remove a host quota reader, and refresh or pause account polls.
+These choices persist in the server's `accounts.json`.
 
 ## Controls
 
@@ -81,4 +93,10 @@ npm test              # unit tests (node --test)
 npm run test:flows    # Playwright Electron flows (xvfb-run on Linux CI)
 npm run pack          # electron-builder --dir
 npm run dist          # Windows portable, macOS dmg+dir, Linux AppImage+dir
+
+cd mobile
+flutter analyze
+flutter test
+flutter build apk
+flutter build ios
 ```

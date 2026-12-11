@@ -11,14 +11,15 @@ if (process.argv.includes('--mcp-stdio')) {
   });
   return;
 }
-const { app, BrowserWindow, ipcMain, screen, Menu, Tray, nativeImage, clipboard, powerMonitor } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, Menu, Tray, nativeImage, clipboard, powerMonitor, safeStorage } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
-const { Monitor, hosts } = require('./monitor.cjs');
+const { Monitor, hosts, detectLocalId } = require('./monitor.cjs');
+const { DesktopDashboard } = require('./desktop-dashboard.cjs');
 const { createClaudeAuth } = require('./auth.cjs');
 const { loadSettings, saveSettings, layouts, machineLayouts, normalizeFlipSeconds, resolvePlacement, fitWindowBounds } = require('./settings.cjs');
 
-let win, tray, monitor, settings, file, claudeAuth, quitting = false, mcpHandle = null;
+let win, tray, monitor, dashboard, settings, file, claudeAuth, quitting = false, mcpHandle = null;
 const claudeRefreshTimers = new Set();
 // Test mode (SYSMON_TEST=1): no real polling, no login items, isolated userData,
 // deterministic fixture states from SYSMON_FIXTURE. Used by Playwright flows.
@@ -27,7 +28,7 @@ let displayStub = null; // test-only override for hotplug simulation
 
 // Test userData must be set before the single-instance lock: the lock lives in
 // userData, so tests could otherwise collide with an installed app instance.
-if (TEST && process.env.SYSMON_USERDATA) app.setPath('userData', process.env.SYSMON_USERDATA);
+if (process.env.SYSMON_USERDATA) app.setPath('userData', process.env.SYSMON_USERDATA);
 if (!app.requestSingleInstanceLock()) app.quit();
 app.on('second-instance', () => { win?.show(); win?.focus(); });
 
@@ -101,7 +102,12 @@ app.whenReady().then(() => {
   file = path.join(app.getPath('userData'), 'settings.json');
   const firstRun = !fs.existsSync(file);
   settings = loadSettings(file);
-  monitor = new Monitor({ log: () => {} });
+  if (TEST) monitor = new Monitor();
+  else dashboard = new DesktopDashboard({
+    userData: app.getPath('userData'), safeStorage, executable: process.execPath,
+    script: path.join(__dirname, 'server.cjs'),
+    onUpdate: s => { if (win && !win.isDestroyed()) win.webContents.send('update', s); },
+  });
   Menu.setApplicationMenu(null);
   win = new BrowserWindow({ show: false, frame: true, autoHideMenuBar: true, title: 'SysMon', width: TEST ? 1600 : 1280, height: TEST ? 900 : 760, backgroundColor: '#0a0d0b', webPreferences: { preload: path.join(__dirname, 'preload.cjs'), nodeIntegration: false, contextIsolation: true, sandbox: true } });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -110,7 +116,13 @@ app.whenReady().then(() => {
     if (input.type === 'keyDown' && input.key === 'Escape') win.setFullScreen(false);
     if (input.type === 'keyDown' && input.key === 'F11') win.setFullScreen(!win.isFullScreen());
   });
-  handle('snapshot', () => monitor.state);
+  handle('snapshot', () => dashboard?.state || monitor.state);
+  handle('dashboard:info', () => dashboard?.info() || { connected: true });
+  handle('dashboard:connect', code => dashboard.configure(code));
+  handle('dashboard:copy', () => { clipboard.writeText(dashboard.share()); return true; });
+  handle('dashboard:accounts', () => dashboard ? dashboard.request('accounts') : monitor.describeAccounts());
+  handle('dashboard:change', patch => dashboard ? dashboard.request('accounts', patch) : monitor.changeAccounts(patch));
+  handle('dashboard:refresh', () => dashboard ? dashboard.request('refresh', {}) : true);
   handle('settings', () => settings);
   handle('layout', layout => {
     if (!layouts.includes(layout) || layout === 'settings') throw new Error('Invalid layout');
@@ -141,34 +153,41 @@ app.whenReady().then(() => {
   const claudeLoginLog = [];
   const recordSpawn = (command, args) => { claudeLoginLog.push({ command, args }); return { on(ev, cb) { if (ev === 'exit') setImmediate(() => cb(0)); return this; }, unref() {} }; };
   claudeAuth = createClaudeAuth({
-    hosts: hosts.map(h => ({ id: h.id, os: h.os, ssh: h.ssh, fallback: h.fallback, local: h.id === monitor.localId })),
-    claudeHosts: monitor.state.accounts.filter(a => a.vendor === 'Claude').map(a => a.host),
+    hosts: hosts.map(h => ({ id: h.id, os: h.os, ssh: h.ssh, fallback: h.fallback, local: h.id === detectLocalId() })),
+    claudeHosts: TEST ? monitor.state.accounts.filter(a => a.vendor === 'Claude').map(a => a.host) : hosts.map(h => h.id),
     ...(TEST ? { spawnImpl: recordSpawn, writeFile: async (p, content) => { claudeLoginLog.push({ script: p, content }); } } : {}),
     onLaunched: TEST ? null : hostId => {
       for (const ms of [20000, 60000, 120000]) {
-        const t = setTimeout(() => { claudeRefreshTimers.delete(t); monitor.refreshAccounts(hostId); }, ms);
+        const t = setTimeout(() => { claudeRefreshTimers.delete(t); if (dashboard) dashboard.request('refresh', {}).catch(() => {}); }, ms);
         claudeRefreshTimers.add(t);
       }
     },
   });
-  handle('connect-claude', hostId => claudeAuth.connect(hostId));
+  handle('connect-claude', hostId => {
+    if (dashboard && !dashboard.state.accounts.some(a => a.host === hostId && a.vendor === 'Claude' && !a.id.startsWith('t3-'))) {
+      throw new Error('This account is managed by T3 Code');
+    }
+    return claudeAuth.connect(hostId);
+  });
   if (TEST) {
     handle('test:displays', (list, opts) => { displayStub = list; if (opts?.reset) { settings.displayId = null; saveSettings(file, settings); } placeWindow(); return allDisplays().map(d => d.id); });
     handle('test:real-displays', () => { displayStub = null; placeWindow(); return true; });
     handle('test:placement', () => placement);
     handle('test:claude-logins', () => claudeLoginLog);
   }
-  monitor.on('update', s => { if (!win.isDestroyed()) win.webContents.send('update', s); });
+  monitor?.on('update', s => { if (!win.isDestroyed()) win.webContents.send('update', s); });
   win.loadFile(path.join(__dirname, 'renderer/index.html'));
   win.once('ready-to-show', () => { placeWindow(); win.show(); });
-  const icon = nativeImage.createFromDataURL('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAABGElEQVQ4T6WTwQ3CMAxF/0xgB8AAmIAJMAEmYAImwARsgAkwAROwAWwAjEAH4BkHJIpDUuoBkSxn8X/fjgPgKwkIJD3Pd0KIIZM9SZA0A3CH+AEoqQNwBTDT3CSAfYG6qXMF1fmsPF8awDnASERpwJsCGNUteDWAsgATGaBLsjZWGPHMpPWg6X+CJAFo64Qlaz2lrZ+A/PpTk+ZqXAHcAGxuIOOu1SVPvsm89MPMmqMwAHZwnwNUbi99/f4HsCtOgdKaBFRmi0EjXDkUPSpByQuBQCVJeBxIGcqhAGVpMoMssoB8KTIJPBGEDqwLD+nDTngXofIdcaDpSCNsZKUCRmvauvcBV4KNhgUdCI93EF+/IPTVHX3+8WcNVa6XD/WG0evAKI1LGNRDgvBAAAAAElFTkSuQmCC');
-  tray = new Tray(icon);
+  const fallbackIcon = nativeImage.createFromDataURL('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAABGElEQVQ4T6WTwQ3CMAxF/0xgB8AAmIAJMAEmYAImwARsgAkwAROwAWwAjEAH4BkHJIpDUuoBkSxn8X/fjgPgKwkIJD3Pd0KIIZM9SZA0A3CH+AEoqQNwBTDT3CSAfYG6qXMF1fmsPF8awDnASERpwJsCGNUteDWAsgATGaBLsjZWGPHMpPWg6X+CJAFo64Qlaz2lrZ+A/PpTk+ZqXAHcAGxuIOOu1SVPvsm89MPMmqMwAHZwnwNUbi99/f4HsCtOgdKaBFRmi0EjXDkUPSpByQuBQCVJeBxIGcqhAGVpMoMssoB8KTIJPBGEDqwLD+nDTngXofIdcaDpSCNsZKUCRmvauvcBV4KNhgUdCI93EF+/IPTVHX3+8WcNVa6XD/WG0evAKI1LGNRDgvBAAAAAElFTkSuQmCC');
+  const icon = nativeImage.createFromPath(path.join(__dirname, 'renderer', 'icons', 'sysmon.png'));
+  tray = new Tray(icon.isEmpty() ? fallbackIcon : icon.resize({ width: 20, height: 20 }));
   tray.setToolTip('SysMon');
+  const mcpEndpoint = () => mcpHandle?.endpoint() || (dashboard?.info().connected ? dashboard.mcpEndpoint() : null);
   const menu = () => Menu.buildFromTemplate([
     { label: 'Show on second display', click: () => { settings.displayId = null; saveSettings(file, settings); placeWindow(); win.show(); } },
     { label: 'Displays', submenu: allDisplays().map((d, i) => ({ label: `Display ${i + 1} · ${d.size.width} × ${d.size.height}`, type: 'radio', checked: d.id === settings.displayId, click: () => { settings.displayId = d.id; saveSettings(file, settings); placeWindow(); win.show(); } })) },
-    { label: `MCP: ${mcpHandle?.endpoint() || 'unavailable'}`, enabled: false },
-    { label: 'Copy MCP endpoint', enabled: !!mcpHandle?.endpoint(), click: () => clipboard.writeText(mcpHandle.endpoint()) },
+    { label: `MCP: ${mcpEndpoint() || 'unavailable'}`, enabled: false },
+    { label: 'Copy MCP endpoint', enabled: !!mcpEndpoint(), click: () => clipboard.writeText(mcpEndpoint()) },
     { label: 'Start at login', type: 'checkbox', checked: loginItemState(), click: item => setLoginItem(item.checked) },
     { type: 'separator' },
     { label: 'Quit SysMon', click: () => { quitting = true; app.quit(); } },
@@ -182,11 +201,11 @@ app.whenReady().then(() => {
   powerMonitor.on('resume', () => { schedulePlaceWindow(); setTimeout(() => { if (!quitting) placeWindow(); }, 2000); });
   if (!TEST) {
     if (app.isPackaged && firstRun && !loginItemState()) setLoginItem(true);
-    monitor.start();
+    dashboard.start();
   } else if (process.env.SYSMON_FIXTURE) {
     applyFixture(process.env.SYSMON_FIXTURE);
   }
-  if (!TEST || process.env.SYSMON_MCP === '1') {
+  if (TEST && process.env.SYSMON_MCP === '1') {
     require('./mcp/index.cjs').start({
       monitor,
       userData: app.getPath('userData'),
@@ -196,5 +215,5 @@ app.whenReady().then(() => {
     }).then(h => { mcpHandle = h; }).catch(e => console.log(`[sysmon] MCP failed to start: ${e.message}`));
   }
 });
-app.on('before-quit', () => { quitting = true; monitor?.stop(); clearTimeout(placeTimer); for (const t of claudeRefreshTimers) clearTimeout(t); claudeRefreshTimers.clear(); mcpHandle?.stop(); });
+app.on('before-quit', () => { quitting = true; monitor?.stop(); dashboard?.stop(); clearTimeout(placeTimer); for (const t of claudeRefreshTimers) clearTimeout(t); claudeRefreshTimers.clear(); mcpHandle?.stop(); });
 app.on('window-all-closed', () => {});

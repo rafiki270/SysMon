@@ -1,0 +1,73 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const { AccountConfig } = require('../app/accounts.cjs');
+const { Monitor, hosts } = require('../app/monitor.cjs');
+const { startDashboard } = require('../app/server.cjs');
+const { request } = require('../app/dashboard-client.cjs');
+const { accountRows, usageRows, dateRange } = require('../app/t3-usage.cjs');
+
+test('dashboard authenticates reads and mutations, persists account changes, and omits SSH routing', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sysmon-dashboard-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'accounts.json');
+  const accountConfig = new AccountConfig(file, hosts);
+  const monitor = new Monitor({ accountConfig });
+  const service = await startDashboard({ monitor, token: 'test-dashboard-key', port: 0 });
+  t.after(() => service.stop());
+  const active = service.local;
+  await assert.rejects(request({ ...active, token: 'wrong' }, 'snapshot'), /access code/);
+  assert.equal((await fetch(active.url + '/v1/snapshot', { headers: { Origin: 'https://other.example', Authorization: 'Bearer ' + active.token } })).status, 403);
+  await assert.rejects(request(active, 'accounts', { action: 'add', host: 'elsewhere', vendor: 'Codex' }), /supported provider/);
+  await request(active, 'accounts', { action: 'add', host: 'maxis', vendor: 'Codex', label: 'Work Codex' });
+  await request(active, 'accounts', { action: 'update', id: 'minis-Claude', enabled: false });
+  const snapshot = await request(active, 'snapshot');
+  assert.equal(snapshot.accounts.find(a => a.id === 'maxis-Codex').label, 'Work Codex');
+  assert.equal(snapshot.accounts.some(a => a.id === 'minis-Claude'), false);
+  assert.equal(Object.hasOwn(snapshot.machines[0], 'ssh'), false);
+  const reloaded = new AccountConfig(file, hosts);
+  assert.equal(reloaded.config.manual.find(a => a.id === 'minis-Claude').enabled, false);
+  await request(active, 'accounts', { action: 'remove', id: 'maxis-Codex' });
+  assert.equal((await request(active, 'snapshot')).accounts.some(a => a.id === 'maxis-Codex'), false);
+  await request(active, 'accounts', { action: 'service', collecting: false });
+  assert.equal((await request(active, 'snapshot')).service.collecting, false);
+});
+
+test('T3 imports separate instances and source accounts and only emits dashboard usage fields', () => {
+  const limits = {
+    checkedAt: '2026-12-11T12:00:00.000Z',
+    credentialFingerprint: 'private',
+    windows: [{ label: 'Weekly', kind: 'weekly', usedPercent: 85, resetsAt: '2026-12-15T12:00:00Z' }],
+  };
+  const instances = [
+    { instanceId: 'claudeAgent', driver: 'claudeAgent', usageLimits: limits },
+    { instanceId: 'claude_work', driver: 'claudeAgent', displayName: 'Work Claude', usageLimits: limits },
+    { instanceId: 'unused', driver: 'cursor', status: 'disabled' },
+  ];
+  const accounts = accountRows({ providers: instances }, [{
+    id: 'subscriptions', label: 'Subscriptions', quotaAccounts: [{ id: 'coding', label: 'Coding plan', windows: limits.windows }],
+  }], 'dictator');
+  assert.deepEqual(accounts.map(a => a.id), ['t3-claudeAgent', 't3-claude_work', 't3-source-subscriptions-coding']);
+  assert.equal(accounts[0].windows[0].used, 85);
+  assert.equal(JSON.stringify(accounts).includes('private'), false);
+  const m = new Monitor();
+  m.imported = accounts;
+  m.rebuildAccounts();
+  assert.equal(m.state.accounts.some(a => a.id === 'dictator-Claude'), false);
+  m.changeAccounts({ action: 'update', id: 't3-claude_work', enabled: false });
+  assert.equal(m.state.accounts.some(a => a.id === 't3-claude_work'), false);
+  m.changeAccounts({ action: 'service', t3Enabled: false });
+  assert.equal(m.state.accounts.some(a => a.id === 'dictator-Claude'), true);
+
+  const bucket = { provider: 'codex', model: 'example', sourcePath: '/private/file', costUsd: 1.25,
+    totals: { uncachedInputTokens: 1, cachedInputTokens: 2, cacheCreationTokens: 3, outputTokens: 4, reasoningTokens: 3 }, records: 1 };
+  const usage = usageRows({ buckets: [bucket, bucket], sources: [{ status: 'ready' }] });
+  assert.deepEqual(usage.models, [{
+    provider: 'codex', model: 'example', inputTokens: 12, outputTokens: 8, costUsd: 2.5, records: 2, unpricedRecords: 0,
+  }]);
+  assert.equal(JSON.stringify(usage).includes('/private'), false);
+  assert.match(dateRange().sinceDay, /^\d{4}-\d{2}-\d{2}$/);
+});

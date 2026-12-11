@@ -84,7 +84,7 @@
     return icon(name, a.vendor, 'provider-icon');
   }
   function vendorDisplay(a) {
-    return VENDOR_LABELS[a.vendor] || a.vendor;
+    return a.label || VENDOR_LABELS[a.vendor] || a.vendor;
   }
 
   /* ---------- skeleton builders ---------- */
@@ -323,6 +323,118 @@
     const ordered = [...state.accounts].sort((x, y) => (ACCOUNT_ORDER[x.id] ?? 99) - (ACCOUNT_ORDER[y.id] ?? 99));
     for (const a of ordered) grid.append(accountCardFull(a));
     board.append(grid);
+    if (state.usage) {
+      const usage = el('section', 'usage-summary');
+      usage.dataset.f = 'usage';
+      board.append(usage);
+      showUsage(usage);
+    }
+  }
+
+  function showUsage(node) {
+    const usage = state.usage;
+    if (!usage) return;
+    const key = JSON.stringify(usage);
+    if (node.usageKey === key) return;
+    node.usageKey = key;
+    node.replaceChildren(el('h2', 'scard-title', 'T3 CODE TOKEN USAGE'));
+    if (usage.sinceDay) node.append(el('div', 'scard-desc', [usage.sinceDay + ' – ' + usage.untilDay, usage.status, usage.accessRequired ? usage.accessRequired + ' usage access requests' : null].filter(Boolean).join(' · ')));
+    else node.append(el('div', 'scard-desc', 'Usage totals unavailable'));
+    if (!usage.models.length) return;
+    const table = el('table', 'usage-table');
+    const header = el('tr');
+    for (const text of ['Provider', 'Model', 'Input tokens', 'Output tokens', 'Priced cost']) header.append(el('th', null, text));
+    table.append(header);
+    for (const item of usage.models) {
+      const row = el('tr');
+      const cost = item.records === item.unpricedRecords ? '—' : '$' + item.costUsd.toFixed(2) + (item.unpricedRecords ? ' partial' : '');
+      for (const text of [item.provider, item.model, item.inputTokens.toLocaleString(), item.outputTokens.toLocaleString(), cost]) row.append(el('td', null, text));
+      table.append(row);
+    }
+    node.append(table);
+  }
+
+  function serverSettingsCard() {
+    const card = el('div', 'scard server-settings');
+    card.append(el('div', 'scard-title', 'SYSMON SERVER'));
+    const message = el('div', 'scard-desc');
+    message.setAttribute('role', 'status');
+    const connection = el('div', 'custom-controls');
+    const code = el('input', 'sinput connection-input');
+    code.type = 'password'; code.placeholder = 'Server connection code'; code.setAttribute('aria-label', code.placeholder);
+    const connect = el('button', 'sbtn', 'Connect');
+    const local = el('button', 'sbtn', 'Use local server');
+    const copy = el('button', 'sbtn', 'Copy connection code');
+    connection.append(code, connect, local, copy);
+    const management = el('div', 'accounts-management');
+    const perform = async (operation, success) => {
+      try {
+        await operation();
+        if (success) message.textContent = success;
+        await load();
+      } catch (error) { message.textContent = error.message.replace(/^Error invoking remote method .*?: Error: /, ''); }
+    };
+    connect.onclick = () => perform(async () => { await window.sysmon.connectDashboard(code.value); code.value = ''; });
+    local.onclick = () => perform(() => window.sysmon.connectDashboard('local'));
+    copy.onclick = () => perform(() => window.sysmon.copyDashboard(), 'Connection code copied');
+    async function load() {
+      const info = await window.sysmon.dashboardInfo();
+      if (!board.contains(card)) return;
+      copy.hidden = !info.shareable;
+      local.hidden = !info.remote;
+      if (!message.textContent || message.textContent !== 'Connection code copied') {
+        message.textContent = info.url ? info.url + (info.connected ? ' · connected' : ' · offline') : 'Local dashboard';
+      }
+      const config = await window.sysmon.accountConfig();
+      if (!board.contains(card)) return;
+      management.replaceChildren();
+      const toggles = el('div', 'custom-controls');
+      for (const [field, label] of [['collecting', 'Account polling'], ['t3Enabled', 'Import T3 Code accounts and usage']]) {
+        const wrap = el('label');
+        const check = el('input'); check.type = 'checkbox'; check.checked = config[field];
+        check.onchange = () => perform(() => window.sysmon.changeAccount({ action: 'service', [field]: check.checked }));
+        wrap.append(check, document.createTextNode(' ' + label)); toggles.append(wrap);
+      }
+      const refresh = el('button', 'sbtn', 'Refresh readings');
+      refresh.onclick = () => perform(() => window.sysmon.refreshAccounts());
+      toggles.append(refresh); management.append(toggles);
+      management.append(el('div', 'scard-desc', 'T3 Code · ' + (config.t3Enabled ? config.t3Status : 'disabled')));
+      const rows = el('div', 'managed-accounts-list');
+      for (const account of [...config.discovered, ...config.manual]) {
+        const row = el('div', 'managed-account');
+        const enabled = el('input'); enabled.type = 'checkbox'; enabled.checked = account.enabled;
+        enabled.setAttribute('aria-label', 'Show ' + vendorDisplay(account) + ' on ' + account.host);
+        enabled.onchange = () => perform(() => window.sysmon.changeAccount({ action: 'update', id: account.id, enabled: enabled.checked }));
+        const label = el('input', 'sinput account-label'); label.value = account.label || '';
+        label.placeholder = vendorDisplay(account);
+        label.setAttribute('aria-label', 'Label for ' + account.vendor + ' on ' + account.host);
+        label.onchange = () => perform(() => window.sysmon.changeAccount({ action: 'update', id: account.id, label: label.value }));
+        row.append(enabled, label, el('span', 'scard-desc', account.host + ' · ' + (account.source || account.vendor)));
+        if (!account.source) {
+          const remove = el('button', 'sbtn', 'Remove');
+          remove.onclick = () => perform(() => window.sysmon.changeAccount({ action: 'remove', id: account.id }));
+          row.append(remove);
+        }
+        rows.append(row);
+      }
+      management.append(rows);
+      const form = el('div', 'custom-controls');
+      const select = (label, values) => {
+        const control = el('select', 'sinput');
+        control.setAttribute('aria-label', label);
+        for (const [id, name] of values) { const opt = el('option', null, name); opt.value = id; control.append(opt); }
+        return control;
+      };
+      const host = select('Host', config.hosts.map(h => [h.id, h.name]));
+      const provider = select('Provider', config.vendors.map(v => [v, v]));
+      const add = el('button', 'sbtn', 'Add account');
+      add.onclick = () => perform(() => window.sysmon.changeAccount({ action: 'add', host: host.value, vendor: provider.value }));
+      form.append(host, provider, add);
+      management.append(form);
+    }
+    card.append(message, connection, management);
+    queueMicrotask(() => load().catch(error => { message.textContent = error.message; }));
+    return card;
   }
 
   function flipSummaryText() {
@@ -443,7 +555,7 @@
     backRow.append(backBtn);
     prefCard.append(backRow);
 
-    grid.append(flipCard, prefCard);
+    grid.append(flipCard, prefCard, serverSettingsCard());
     board.append(grid);
     syncSettingsScreen();
   }
@@ -610,7 +722,7 @@
     if (msg) {
       msg.textContent = '';
       if (a.status === 'auth' || a.status === 'unavailable' || a.status === 'stale') msg.textContent = a.message || '';
-      if (a.vendor === 'Claude' && (a.status === 'auth' || a.status === 'stale')) {
+      if (a.vendor === 'Claude' && !a.id.startsWith('t3-') && (a.status === 'auth' || a.status === 'stale')) {
         msg.append(claudeSigninButton(a, msg));
       }
     }
@@ -625,9 +737,11 @@
     const bs = F.boardStatus(state.machines);
     const dot = f(board, 'dot');
     if (dot) dot.className = `dot ${bs}`;
-    setText(board, 'dotLabel', bs);
+    setText(board, 'dotLabel', state.connectionError ? 'server offline' : bs);
     for (const m of state.machines) patchMachine(m);
     for (const a of state.accounts) patchAccount(a);
+    const usage = f(board, 'usage');
+    if (usage) showUsage(usage);
   }
 
   function tick() {
@@ -689,7 +803,14 @@
   async function boot() {
     bindHoverTracking();
     [settings, state] = await Promise.all([window.sysmon.settings(), window.sysmon.snapshot()]);
-    window.sysmon.onUpdate((s) => { state = s; patch(); });
+    window.sysmon.onUpdate(s => {
+      const signature = v => layout === 'accounts' ? JSON.stringify([v.accounts.map(a => [a.id, a.label]), !!v.usage])
+        : JSON.stringify(v.machines.map(m => m.id));
+      const rebuild = layout !== 'settings' && signature(state) !== signature(s);
+      state = s;
+      if (rebuild) applyLayout(layout);
+      else patch();
+    });
     lastFlipAt = Date.now();
     applyLayout(settings.layout);
     setInterval(tick, 1000);

@@ -11,6 +11,7 @@ const { spawn } = require('node:child_process');
 const EventEmitter = require('node:events');
 const collector = require('./collector.cjs');
 const { HostLink } = require('./link.cjs');
+const { AccountConfig, legacyAccounts } = require('./accounts.cjs');
 
 const hosts = [
   { id: 'minis', name: 'Minis', os: 'WINDOWS', address: '192.168.1.165', ssh: 'ondre@Minis.local', fallback: 'ondre@192.168.1.165', localPort: 17378 },
@@ -23,12 +24,7 @@ const hosts = [
   { id: 'staging', name: 'Staging', os: 'LINUX', address: 'unlikeotherai.com', ssh: 'nessie-hetzner', fallback: 'root@178.105.82.46', localPort: 17382 },
 ];
 
-// Deduplicated AI accounts per owning host (remaining machines share subscriptions
-// or run build/staging workloads only).
-const HOST_ACCOUNTS = {
-  dictator: ['Codex', 'Claude', 'Antigravity', 'Grok', 'Kimi', 'GLM', 'Muse'],
-  minis: ['Codex', 'Claude'],
-};
+const HOST_ACCOUNTS = legacyAccounts;
 const ACCOUNT_HOSTS = Object.keys(HOST_ACCOUNTS);
 const STALE_AFTER_MS = 12000;
 const source = fs.readFileSync(path.join(__dirname, 'collector.cjs'), 'utf8');
@@ -98,7 +94,7 @@ function reconcileAccount(old, reading) {
 }
 
 class Monitor extends EventEmitter {
-  constructor({ log = () => {}, inject, readAccounts, daemonAccounts: readDaemonAccounts, sshCollect: readSshCollect } = {}) {
+  constructor({ log = () => {}, inject, readAccounts, daemonAccounts: readDaemonAccounts, sshCollect: readSshCollect, accountConfig, t3 } = {}) {
     super();
     this.log = log;
     this.inject = inject; // test hook: {machines, accounts} applied in start()
@@ -106,9 +102,17 @@ class Monitor extends EventEmitter {
     this._daemonAccounts = readDaemonAccounts || daemonAccounts;
     this._sshCollect = readSshCollect || sshCollect;
     this.localId = detectLocalId();
+    this.accountConfig = accountConfig || new AccountConfig(null, hosts);
+    this.t3 = t3;
+    this.imported = [];
+    this.t3Status = t3 ? 'connecting' : 'disabled';
+    this.t3Timer = null;
+    this.t3Read = null;
+    this.manualRows = new Map();
+    this.groups = new Map();
     this.state = {
       machines: hosts.map(h => ({ ...h, local: h.id === this.localId, status: 'connecting', sampledAt: null, history: [] })),
-      accounts: ACCOUNT_HOSTS.flatMap(host => HOST_ACCOUNTS[host].map(vendor => ({ id: `${host}-${vendor}`, host, vendor, status: 'connecting', windows: [] }))),
+      accounts: [],
       updatedAt: null,
     };
     this.stopped = false;
@@ -118,6 +122,114 @@ class Monitor extends EventEmitter {
     this.accountBusy = new Set(); // host.id with a read in flight
     this.links = [];
     this.hostLinks = new Map();
+    this.applyAccountConfig();
+  }
+  get config() { return this.accountConfig.config; }
+  describeAccounts() {
+    return { ...this.accountConfig.describe(this.imported), t3Status: this.t3Status };
+  }
+  changeAccounts(change) {
+    this.accountConfig.update(change, this.imported);
+    this.applyAccountConfig();
+    if (change.action === 'service' && this.config.collecting && this.config.t3Enabled) this.scheduleT3(0);
+    this.publish();
+    return this.describeAccounts();
+  }
+  applyAccountConfig() {
+    const before = this.groups;
+    this.groups = new Map();
+    const next = new Map();
+    for (const a of this.config.manual) {
+      if (!a.enabled) continue;
+      next.set(a.id, { ...(this.manualRows.get(a.id) || { status: 'connecting', windows: [] }), ...a, label: a.label });
+      if (!this.groups.has(a.host)) this.groups.set(a.host, []);
+      this.groups.get(a.host).push(a.vendor);
+    }
+    this.manualRows = next;
+    if (!this.config.t3Enabled || !this.config.collecting) {
+      this.t3Read?.abort();
+      if (this.t3Timer) {
+        clearTimeout(this.t3Timer);
+        this.timers.delete(this.t3Timer);
+        this.t3Timer = null;
+      }
+    }
+    this.rebuildAccounts();
+    if (!this.started) return;
+    for (const host of hosts) {
+      if (!this.config.collecting || !this.groups.has(host.id)) {
+        const timer = this.accountTimers.get(host.id);
+        if (timer) {
+          clearTimeout(timer);
+          this.timers.delete(timer);
+          this.accountTimers.delete(host.id);
+        }
+      } else if (!this.accountTimers.has(host.id) || String(before.get(host.id)) !== String(this.groups.get(host.id))) {
+        this.refreshAccounts(host.id);
+      }
+    }
+  }
+  rebuildAccounts() {
+    const manual = new Map(this.manualRows);
+    const imported = [];
+    if (this.config.t3Enabled) {
+      for (const row of this.imported) {
+        const override = this.config.overrides[row.id];
+        const isDefault = row.id === ({ Codex: 't3-codex', Claude: 't3-claudeAgent', GLM: 't3-claude-glm', Antigravity: 't3-antigravity', Grok: 't3-grok', Kimi: 't3-kimi-code', Muse: 't3-muse' })[row.vendor];
+        const legacyId = row.host + '-' + row.vendor;
+        const fallback = isDefault ? manual.get(legacyId) : null;
+        if (fallback) manual.delete(legacyId);
+        if (override?.enabled === false) continue;
+        const useFallback = fallback?.windows.length && !row.windows.length;
+        imported.push({
+          ...(useFallback ? { ...row, ...fallback, id: row.id, source: 'Host probe', label: row.label } : row),
+          label: override?.label || row.label,
+        });
+      }
+    }
+    this.state.accounts = [...imported, ...manual.values()].map(a =>
+      !this.config.collecting && a.status === 'live' ? { ...a, status: 'stale' } : a);
+  }
+  scheduleT3(delay = 30000) {
+    if (this.stopped || !this.started || !this.t3 || !this.config.collecting || !this.config.t3Enabled || this.t3Timer || this.t3Read) return;
+    this.t3Timer = this.later(() => { this.t3Timer = null; this.pollT3(); }, delay);
+  }
+  async pollT3() {
+    const read = this.t3Read = new AbortController();
+    try {
+      const result = await this.t3.read(read.signal);
+      if (this.stopped || read.signal.aborted) return;
+      this.imported = result.accounts.map(row => {
+        const old = this.imported.find(a => a.id === row.id);
+        return reconcileAccount(old, row);
+      });
+      if (result.usage) this.state.usage = result.usage;
+      else if (!this.state.usage) this.state.usage = { status: 'unavailable', models: [] };
+      this.t3Status = 'live';
+    } catch {
+      if (this.stopped || read.signal.aborted) return;
+      this.t3Status = 'unavailable';
+      this.imported = this.imported.map(row => ({ ...row, status: row.windows.length ? 'stale' : 'unavailable', message: 'T3 Code is unavailable' }));
+      if (this.state.usage) this.state.usage = { ...this.state.usage, status: 'stale' };
+    } finally {
+      this.t3Read = null;
+      if (!this.stopped) {
+        this.rebuildAccounts();
+        this.publish();
+        this.scheduleT3();
+      }
+    }
+  }
+  refresh() {
+    if (!this.config.collecting) return;
+    for (const hostId of this.groups.keys()) this.refreshAccounts(hostId);
+    if (this.t3) this.t3.nextSummary = 0;
+    if (this.t3Timer) {
+      clearTimeout(this.t3Timer);
+      this.timers.delete(this.t3Timer);
+      this.t3Timer = null;
+    }
+    this.scheduleT3(0);
   }
   later(fn, ms) {
     if (this.stopped) return null;
@@ -155,7 +267,7 @@ class Monitor extends EventEmitter {
       if (s === 'live') {
         // When the loopback daemon tunnel comes up (e.g. macOS Aqua LaunchAgent with unlocked Keychain),
         // re-read that host's AI accounts over the tunnel right away instead of waiting 120s.
-        if (link.mode === 'daemon' && ACCOUNT_HOSTS.includes(host.id)) this.refreshAccounts(host.id);
+        if (link.mode === 'daemon' && this.groups.has(host.id)) this.refreshAccounts(host.id);
       } else {
         this.degrade(host, s);
       }
@@ -167,17 +279,17 @@ class Monitor extends EventEmitter {
   // Exactly one pending wake-up per host: the chain self-polls every 5s and
   // re-checks the deadline, so refresh requests never add parallel chains.
   scheduleAccounts(host, ms = 5000) {
-    if (this.stopped || this.accountTimers.has(host.id)) return;
+    if (this.stopped || !this.config.collecting || !this.groups.has(host.id) || this.accountTimers.has(host.id)) return;
     const t = this.later(() => { this.accountTimers.delete(host.id); this.accounts(host); }, ms);
     if (t) this.accountTimers.set(host.id, t);
   }
   async accounts(host) {
-    if (this.stopped) return;
+    if (this.stopped || !this.config.collecting || !this.groups.has(host.id)) return;
     if (this.accountBusy.has(host.id)) { this.scheduleAccounts(host); return; }
     if ((this.accountNext[host.id] || 0) > Date.now()) { this.scheduleAccounts(host); return; }
     this.accountBusy.add(host.id);
     this.accountNext[host.id] = -1; // read in flight
-    const vendors = HOST_ACCOUNTS[host.id] || [];
+    const vendors = this.groups.get(host.id);
     try {
       let result;
       if (this.readAccounts) {
@@ -194,16 +306,20 @@ class Monitor extends EventEmitter {
         }
       }
       for (const r of result) {
-        const i = this.state.accounts.findIndex(a => a.host === host.id && a.vendor === r.vendor);
-        if (i >= 0) this.state.accounts[i] = { ...this.state.accounts[i], ...reconcileAccount(this.state.accounts[i], r) };
+        const id = host.id + '-' + r.vendor;
+        const old = this.manualRows.get(id);
+        if (old && vendors.includes(r.vendor)) this.manualRows.set(id, { ...old, ...reconcileAccount(old, r) });
       }
       const retry = Math.max(0, ...result.map(r => r.retryAfter || 0));
       if (this.accountNext[host.id] !== 0) this.accountNext[host.id] = Date.now() + Math.max(120, retry) * 1000;
     } catch {
       if (this.accountNext[host.id] !== 0) this.accountNext[host.id] = Date.now() + 120000;
-      this.state.accounts = this.state.accounts.map(a => a.host === host.id ? { ...a, status: a.windows.length ? 'stale' : 'unavailable', message: 'Host unavailable' } : a);
+      for (const [id, a] of this.manualRows) {
+        if (a.host === host.id) this.manualRows.set(id, { ...a, status: a.windows.length ? 'stale' : 'unavailable', message: 'Host unavailable' });
+      }
     }
     this.accountBusy.delete(host.id);
+    this.rebuildAccounts();
     this.publish();
     if (this.accountNext[host.id] === 0) {
       const pending = this.accountTimers.get(host.id);
@@ -219,7 +335,7 @@ class Monitor extends EventEmitter {
   refreshAccounts(hostId) {
     if (this.stopped || !this.started) return;
     const host = hosts.find(h => h.id === hostId);
-    if (!host || !ACCOUNT_HOSTS.includes(host.id)) return;
+    if (!host || !this.config.collecting || !this.groups.has(host.id)) return;
     this.accountNext[host.id] = 0;
     const pending = this.accountTimers.get(host.id);
     if (pending) { clearTimeout(pending); this.timers.delete(pending); this.accountTimers.delete(host.id); }
@@ -236,11 +352,13 @@ class Monitor extends EventEmitter {
   start() {
     this.started = true;
     hosts.forEach(h => this.startHost(h));
-    hosts.filter(h => ACCOUNT_HOSTS.includes(h.id)).forEach(h => this.accounts(h));
+    hosts.filter(h => this.groups.has(h.id)).forEach(h => this.accounts(h));
+    this.scheduleT3(0);
     this.watchdog();
   }
   stop() {
     this.stopped = true;
+    this.t3Read?.abort();
     for (const t of this.timers) clearTimeout(t);
     this.timers.clear();
     this.accountTimers.clear();

@@ -269,3 +269,23 @@ button.link:hover { background: rgba(232,168,56,.12); }
   .mrow .gauge svg { width: clamp(82px, 12.5vh, 124px); height: clamp(82px, 12.5vh, 124px); }
   .acard .gauge svg { width: clamp(68px, 10vh, 96px); height: clamp(68px, 10vh, 96px); }
 }
+
+.lay-settings .settings-grid { overflow: auto; grid-auto-rows: max-content; }
+.lay-settings .server-settings { grid-column: 1 / -1; border-top: 1px solid var(--line); border-right: 0; }
+.server-settings .custom-controls { flex-wrap: wrap; }
+.server-settings .connection-input { width: min(100%, 350px); }
+.server-settings input[type=checkbox] { accent-color: var(--accent); }
+.accounts-management { display: flex; flex-direction: column; gap: 12px; }
+.managed-accounts-list { display: grid; gap: 5px 20px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); }
+.managed-account { display: flex; align-items: center; gap: 8px; min-height: 36px; }
+.managed-account .account-label { width: 140px; }
+.managed-account .scard-desc { flex: 1; }
+.lay-accounts:has(.usage-summary), #board.lay-accounts:has(.usage-summary) {
+  display: block; overflow: auto;
+}
+.lay-accounts:has(.usage-summary) .accounts-grid {
+  min-height: calc(100vh - 44px); grid-auto-rows: minmax(170px, auto);
+}
+.usage-summary { padding: 16px 20px 24px; border-top: 1px solid var(--line); }
+.usage-table { border-collapse: collapse; margin-top: 12px; table-layout: fixed; width: 100%; font-size: 12px; }
+.usage-table td, .usage-table th { padding: 8px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; text-align: left; }
