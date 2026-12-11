@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const { Monitor, reconcileAccount, hosts } = require('../app/monitor.cjs');
 
-test('eight machines and nine deduplicated AI accounts; no git/CI state', () => {
+test('ten machines and nine deduplicated AI accounts; no git/CI state', () => {
   const m = new Monitor();
   const ids = m.state.accounts.map((a) => a.id);
   assert.deepStrictEqual(ids.sort(), [
@@ -17,8 +17,8 @@ test('eight machines and nine deduplicated AI accounts; no git/CI state', () => 
     'minis-Claude',
     'minis-Codex',
   ]);
-  assert.ok(!m.state.accounts.some((a) => ['umac', 'maxis', 'liberator', 'rog', 'build1', 'staging'].includes(a.host)));
-  assert.deepStrictEqual(m.state.machines.map((x) => x.id), ['minis', 'dictator', 'umac', 'maxis', 'liberator', 'rog', 'build1', 'staging']);
+  assert.ok(!m.state.accounts.some((a) => ['umac', 'maxis', 'liberator', 'rog', 'build1', 'staging', 'server1', 'server2'].includes(a.host)));
+  assert.deepStrictEqual(m.state.machines.map((x) => x.id), ['minis', 'dictator', 'umac', 'maxis', 'liberator', 'rog', 'build1', 'staging', 'server1', 'server2']);
   assert.strictEqual(m.state.ci, undefined);
 });
 

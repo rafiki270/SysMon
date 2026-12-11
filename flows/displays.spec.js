@@ -70,7 +70,7 @@ test('board fits eight machines on machine screens and nine accounts on AI scree
         await expect(page.locator('[data-a]')).toHaveCount(9);
         await expect(page.locator('[data-m]')).toHaveCount(0);
       } else {
-        await expect(page.locator('[data-m]')).toHaveCount(8);
+        await expect(page.locator('[data-m]')).toHaveCount(10);
         await expect(page.locator('[data-a]')).toHaveCount(0);
       }
       const offenders = await page.evaluate(() => {

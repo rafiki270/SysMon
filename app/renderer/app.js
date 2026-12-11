@@ -292,28 +292,34 @@
 
   /* ---------- layout assembly ---------- */
 
+  function machineGrid(className, columns, render) {
+    const section = el('section', className);
+    const rows = Math.max(1, Math.ceil(state.machines.length / columns));
+    section.style.setProperty('--machine-rows', rows);
+    state.machines.forEach((machine, index) => {
+      const card = render(machine);
+      card.classList.toggle('last-row', index >= (rows - 1) * columns);
+      section.append(card);
+    });
+    board.append(section);
+  }
+
   function buildRadial() {
     board.className = 'lay-radial';
     board.append(header());
-    const machines = el('section', 'radial-machines');
-    for (const m of state.machines) machines.append(machineRowRadial(m));
-    board.append(machines);
+    machineGrid('radial-machines', 2, machineRowRadial);
   }
 
   function buildBars() {
     board.className = 'lay-bars';
     board.append(header());
-    const machines = el('section', 'bars-machines');
-    for (const m of state.machines) machines.append(machineColBars(m));
-    board.append(machines);
+    machineGrid('bars-machines', 4, machineColBars);
   }
 
   function buildNumerals() {
     board.className = 'lay-numerals';
     board.append(header());
-    const machines = el('section', 'num-machines');
-    for (const m of state.machines) machines.append(machineRowNumerals(m));
-    board.append(machines);
+    machineGrid('num-machines', 2, machineRowNumerals);
   }
 
   function buildAccounts() {

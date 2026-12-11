@@ -29,6 +29,8 @@ function baseFixture(now = Date.now()) {
         { id: 'rog', status: 'offline', sampledAt: null, history: [] },
         { id: 'build1', status: 'live', source: 'collector', cores: 16, cpu: 44, gpu: null, mem: 51, memUsed: 16.4, memTotal: 32, disk: 39, diskFree: 610, uptime: 432000, load: 1.8, topProc: 'rustc', topPct: 62, sampledAt: now, history: history(now, 44) },
         { id: 'staging', status: 'live', source: 'daemon', cores: 8, cpu: 31, gpu: null, mem: 62, memUsed: 10.1, memTotal: 16, disk: 48, diskFree: 390, uptime: 864000, load: 1.4, topProc: 'node', topPct: 15, sampledAt: now, history: history(now, 31) },
+        { id: 'server1', status: 'live', source: 'collector', cores: 32, cpu: 21, gpu: 43, vram: 68, vramUsed: 16.3, vramTotal: 24, mem: 56, memUsed: 35.8, memTotal: 64, disk: 49, diskFree: 544, uptime: 85005, sampledAt: now, history: history(now, 21, 43) },
+        { id: 'server2', status: 'live', source: 'collector', cores: 12, cpu: 49, gpu: null, mem: 64, memUsed: 20.5, memTotal: 32, disk: 54, diskFree: 102, uptime: 95004, sampledAt: now, history: history(now, 49) },
       ],
       accounts: [
         { id: 'dictator-Codex', status: 'live', windows: [{ label: 'Codex · weekly', used: 85, resetAt: now + 4.5 * 86400000, main: true }], sampledAt: now },

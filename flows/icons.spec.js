@@ -8,7 +8,7 @@ test('all Font Awesome icons load across machine screens and the AI accounts scr
     await page.setViewportSize({ width: 1920, height: 720 });
     for (const layout of ['radial', 'bars', 'numerals']) {
       await page.getByTestId(`layout-${layout}`).click();
-      await expect(page.locator('.computer-icon')).toHaveCount(8);
+      await expect(page.locator('.computer-icon')).toHaveCount(10);
       await expect(page.locator('.provider-icon')).toHaveCount(0);
       await expect.poll(() => page.locator('.fa-icon').evaluateAll(images => images.every(i => i.complete && i.naturalWidth > 0))).toBe(true);
     }

@@ -14,7 +14,7 @@ const RESOLUTIONS = [
 const MACHINE_LAYOUTS = ['radial', 'bars', 'numerals'];
 
 async function expectMachineScreen(page) {
-  await expect(page.locator('[data-m]')).toHaveCount(8);
+  await expect(page.locator('[data-m]')).toHaveCount(10);
   await expect(page.locator('[data-a]')).toHaveCount(0);
   await expect(page.locator('.ci')).toHaveCount(0);
   for (const [id, label, iconName] of [
@@ -26,6 +26,8 @@ async function expectMachineScreen(page) {
     ['umac', 'UMAC', 'linux'],
     ['build1', 'BUILD1', 'linux'],
     ['staging', 'STAGING', 'linux'],
+    ['server1', 'SERVER1', 'linux'],
+    ['server2', 'SERVER2', 'linux'],
   ]) {
     await expect(page.locator(`[data-m="${id}"] .os`).first()).toHaveText(label);
     await expect(page.locator(`[data-m="${id}"] .computer-icon`).first()).toHaveAttribute('data-icon', iconName);

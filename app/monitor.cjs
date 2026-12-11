@@ -22,12 +22,15 @@ const hosts = [
   { id: 'rog', name: 'ROG Ally', os: 'WINDOWS', address: '192.168.1.231', ssh: 'ondre@192.168.1.231', localPort: 17384 },
   { id: 'build1', name: 'build1', os: 'LINUX', address: 'build1.unlikeotherai.com', ssh: 'root@build1.unlikeotherai.com', fallback: 'root@195.242.153.21', localPort: 17385 },
   { id: 'staging', name: 'Staging', os: 'LINUX', address: 'unlikeotherai.com', ssh: 'nessie-hetzner', fallback: 'root@178.105.82.46', localPort: 17382 },
+  { id: 'server1', name: 'server1', os: 'LINUX', address: '192.168.1.230', ssh: 'server@server1.local', fallback: 'server@192.168.1.230', machineReader: 'systemPython' },
+  { id: 'server2', name: 'server2', os: 'LINUX', address: '192.168.1.116', ssh: 'server@server2.local', fallback: 'server@192.168.1.116', machineReader: 'systemPython' },
 ];
 
 const HOST_ACCOUNTS = legacyAccounts;
 const ACCOUNT_HOSTS = Object.keys(HOST_ACCOUNTS);
 const STALE_AFTER_MS = 12000;
 const source = fs.readFileSync(path.join(__dirname, 'collector.cjs'), 'utf8');
+const systemPythonSource = fs.readFileSync(path.join(__dirname, 'linux-telemetry.py'), 'utf8');
 
 // Decide which host is local by hostname first, then by platform.
 function detectLocalId({ platform = os.platform(), hostname = os.hostname() } = {}) {
@@ -40,11 +43,13 @@ function detectLocalId({ platform = os.platform(), hostname = os.hostname() } = 
 // Remote shells differ: the Windows PCs run PowerShell (system Node is on PATH), while
 // macOS/Linux need the user's local Node prepended to PATH first.
 function remoteCommand(host, mode) {
+  if (mode === 'machine' && host.machineReader === 'systemPython') return '/usr/bin/python3 -';
   if (host.os === 'WINDOWS') return `node - ${mode}`;
   return "export PATH=\"$HOME/.local/node/bin:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH\"; node - " + mode;
 }
 
 function sshCollect(host, mode, target = host.ssh) {
+  const usesPython = mode === 'machine' && host.machineReader === 'systemPython';
   return new Promise((resolve, reject) => {
     // Source is sent over encrypted stdin. No remote installation or credentials copy.
     // IPv4 only: stale IPv6 mDNS records cost a ConnectTimeout each before the real address.
@@ -56,9 +61,17 @@ function sshCollect(host, mode, target = host.ssh) {
     p.stdin.on('error', () => {});
     p.stderr.resume();
     p.stdout.on('data', d => { output += d.toString(); if (output.length > 2e6) finish(new Error('oversized')); });
-    p.on('close', code => { if (code !== 0) return finish(new Error('offline')); try { finish(null, JSON.parse(output.trim())); } catch { finish(new Error('invalid collector response')); } });
+    p.on('close', code => {
+      if (code !== 0) return finish(new Error('offline'));
+      try {
+        const reading = JSON.parse(output.trim());
+        if (!usesPython) return finish(null, reading);
+        const { nvidia, ...metrics } = reading;
+        finish(null, { ...metrics, ...collector.parseNvidia(nvidia) });
+      } catch { finish(new Error('invalid collector response')); }
+    });
     // node-stdin sets require.main!==module, so invoke the runner explicitly.
-    p.stdin.end(source + '\n;module.exports.run(' + JSON.stringify(mode) + ').then(x=>process.stdout.write(JSON.stringify(x)+"\\n")).catch(()=>{process.stdout.write(JSON.stringify({status:"unavailable"})+"\\n");process.exitCode=1;});');
+    p.stdin.end(usesPython ? systemPythonSource : source + '\n;module.exports.run(' + JSON.stringify(mode) + ').then(x=>process.stdout.write(JSON.stringify(x)+"\\n")).catch(()=>{process.stdout.write(JSON.stringify({status:"unavailable"})+"\\n");process.exitCode=1;});');
   }).catch(e => { if (target === host.ssh && host.fallback) return sshCollect(host, mode, host.fallback); throw e; });
 }
 

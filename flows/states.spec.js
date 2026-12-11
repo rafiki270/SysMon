@@ -75,7 +75,7 @@ test('board header reflects degraded state and git/CI panel is removed', async (
   const { app, page, errors } = await launch(baseFixture());
   try {
     await expect(page.locator('[data-f="dotLabel"]').first()).toHaveText('degraded');
-    await expect(page.locator('[data-f="hostsCount"]')).toHaveText('8 hosts');
+    await expect(page.locator('[data-f="hostsCount"]')).toHaveText('10 hosts');
     await expect(page.locator('[data-f="accountsCount"]')).toHaveText('9 accounts');
     await expect(page.locator('[data-testid="ci-panel"]')).toHaveCount(0);
     expect(errors).toEqual([]);

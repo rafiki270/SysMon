@@ -50,6 +50,8 @@ For an independently managed service, use your OS service manager to run
 | ROG Ally  | Windows | `ondre@192.168.1.231`                                        | collector over SSH |
 | build1    | Linux   | `root@build1.unlikeotherai.com` / `root@195.242.153.21`      | collector over SSH |
 | Staging   | Linux   | `nessie-hetzner` / `root@178.105.82.46`                      | daemon over SSH    |
+| server1   | Linux   | `server@server1.local` / `server@192.168.1.230`                | system Python over SSH |
+| server2   | Linux   | `server@server2.local` / `server@192.168.1.116`                | system Python over SSH |
 
 Every machine is labelled by name beside its OS icon (Windows, Apple, Linux).
 Offline machines (such as Liberator and ROG Ally when powered off) remain

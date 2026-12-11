@@ -1,8 +1,8 @@
 'use strict';
 // Durable geometry assertions:
-//  - 1a/1c: 2x4 machine grid with each memory/disk metric block centered in its
+//  - 1a/1c: 2x5 machine grid with each memory/disk metric block centered in its
 //    track and never touching the CPU block next to it.
-//  - 1b: 4x2 equal machine columns across the full viewport.
+//  - 1b: four-column equal machine columns across the full viewport.
 //  - AI: 3x3 equal AI account cards across the full viewport.
 const { test, expect } = require('@playwright/test');
 const { launch, baseFixture } = require('./helpers.cjs');
@@ -29,14 +29,14 @@ function centerOf(el) {
 }
 
 for (const res of RESOLUTIONS) {
-  test(`1a/1c metric blocks centered in 2x4 machine grid at ${res.width}x${res.height}`, async () => {
+  test(`1a/1c metric blocks centered in 2x5 machine grid at ${res.width}x${res.height}`, async () => {
     const { app, page, errors } = await launch(baseFixture());
     try {
       await page.setViewportSize(res);
       for (const layout of ['radial', 'numerals']) {
         await page.click(`[data-testid="layout-${layout}"]`);
         await expect(page.locator('#board')).toHaveClass(new RegExp(`lay-${layout}`));
-        for (const m of ['minis', 'dictator', 'umac', 'maxis', 'liberator', 'rog', 'build1', 'staging']) {
+        for (const m of ['minis', 'dictator', 'umac', 'maxis', 'liberator', 'rog', 'build1', 'staging', 'server1', 'server2']) {
           const rowSel = `[data-m="${m}"]`;
           const stats = page.locator(`${rowSel} .mstat`);
           await expect(stats).toHaveCount(2);
@@ -65,7 +65,7 @@ for (const res of RESOLUTIONS) {
     }
   });
 
-  test(`1b 4x2 machine grid and AI 3x3 account grid at ${res.width}x${res.height}`, async () => {
+  test(`1b four-column machine grid and AI 3x3 account grid at ${res.width}x${res.height}`, async () => {
     const { app, page, errors } = await launch(baseFixture());
     try {
       await page.setViewportSize(res);
@@ -75,8 +75,8 @@ for (const res of RESOLUTIONS) {
         const r = e.getBoundingClientRect();
         return { id: e.dataset.m, left: Math.round(r.left), top: Math.round(r.top), width: r.width, height: r.height };
       }));
-      expect(cols.length).toBe(8);
-      expect(new Set(cols.map(c => c.top)).size).toBe(2);
+      expect(cols.length).toBe(10);
+      expect(new Set(cols.map(c => c.top)).size).toBe(3);
       expect(new Set(cols.map(c => c.left)).size).toBe(4);
       const clipped = await page.evaluate(() => [...document.querySelectorAll('.bcol')].filter(c => c.scrollWidth > c.clientWidth + 1 || c.scrollHeight > c.clientHeight + 1).map(c => c.dataset.m));
       expect(clipped).toEqual([]);

@@ -38,7 +38,7 @@ async function readChange(req) {
 function dashboardSnapshot(monitor) {
   return {
     ...monitor.state,
-    machines: monitor.state.machines.map(({ ssh, fallback, localPort, ...machine }) => machine),
+    machines: monitor.state.machines.map(({ ssh, fallback, localPort, machineReader, ...machine }) => machine),
     ...(monitor.state.usage && !monitor.config.t3Enabled ? { usage: null } : {}),
     service: {
       collecting: monitor.config.collecting,
