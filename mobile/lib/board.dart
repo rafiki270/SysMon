@@ -67,28 +67,23 @@ class BoardGrid extends StatelessWidget {
     required this.view,
     required this.wide,
     required this.items,
-    required this.footer,
   });
 
   final BoardView view;
   final bool wide;
   final List<Widget> items;
-  final Widget? footer;
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, box) {
       final columns = !wide
           ? 1
-          : view == BoardView.accounts
-          ? (box.maxWidth >= 780 ? 3 : 2)
           : view == BoardView.bars && box.maxWidth >= 780
           ? 4
           : 2;
       final rows = (items.length / columns).ceil();
       final minHeight = switch (view) {
         BoardView.bars => 220.0,
-        BoardView.accounts => 168.0,
         _ => 105.0,
       };
       final rowHeight = wide && rows != 0
@@ -98,34 +93,31 @@ class BoardGrid extends StatelessWidget {
         key: PageStorageKey(view),
         children: [
           for (var start = 0; start < items.length; start += columns)
-            IntrinsicHeight(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  for (var col = 0; col < columns; col++)
-                    Expanded(
-                      child: ConstrainedBox(
-                        constraints: BoxConstraints(minHeight: rowHeight),
-                        child: start + col < items.length
-                            ? DecoratedBox(
-                                decoration: const BoxDecoration(
-                                  border: Border(
-                                    right: BorderSide(color: line),
-                                    bottom: BorderSide(color: line),
-                                  ),
-                                ),
-                                child: Padding(
-                                  padding: const EdgeInsets.all(12),
-                                  child: items[start + col],
-                                ),
-                              )
-                            : const SizedBox(),
-                      ),
-                    ),
-                ],
+            Table(
+              defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+              border: const TableBorder(
+                verticalInside: BorderSide(color: line),
+                bottom: BorderSide(color: line),
               ),
+              children: [
+                TableRow(
+                  children: [
+                    for (var col = 0; col < columns; col++)
+                      if (start + col < items.length)
+                        Container(
+                          constraints: BoxConstraints(minHeight: rowHeight),
+                          padding: EdgeInsets.symmetric(
+                            horizontal: wide ? 14 : 18,
+                            vertical: wide ? 12 : 16,
+                          ),
+                          child: items[start + col],
+                        )
+                      else
+                        const SizedBox.shrink(),
+                  ],
+                ),
+              ],
             ),
-          ?footer,
         ],
       );
     },
@@ -144,23 +136,142 @@ class Badge extends StatelessWidget {
         : status == 'stale' || status == 'auth'
         ? yellow
         : dim;
-    return Chip(
-      label: Text(
-        status.toUpperCase(),
-        style: TextStyle(fontSize: 9, color: color, letterSpacing: 1),
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: .10),
+        borderRadius: BorderRadius.circular(4),
       ),
-      backgroundColor: color.withValues(alpha: .10),
-      visualDensity: VisualDensity.compact,
-      padding: EdgeInsets.zero,
-      side: BorderSide.none,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+        child: Text(
+          status.toUpperCase(),
+          style: TextStyle(fontSize: 9, color: color, letterSpacing: 1),
+        ),
+      ),
     );
   }
 }
+
+String _gb(num value) {
+  if (value > 0 && value < .1) return '<0.1';
+  return value.toStringAsFixed(1).replaceFirst(RegExp(r'\.0$'), '');
+}
+
+const _subtext = TextStyle(fontSize: 11.5, color: dim, height: 1.3);
+const _title = TextStyle(
+  fontSize: 15,
+  fontWeight: FontWeight.w700,
+  letterSpacing: .6,
+);
 
 class MachineTile extends StatelessWidget {
   const MachineTile(this.data, this.view, {super.key});
   final Json data;
   final BoardView view;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) {
+      final scaledWidth =
+          box.maxWidth / MediaQuery.textScalerOf(context).scale(1);
+      final bars = view == BoardView.bars;
+      final roomy = scaledWidth >= 530 && !bars;
+      final stack = scaledWidth < 310 || bars;
+      final header = _MachineHeader(data, vertical: roomy || scaledWidth < 270);
+      final usage = Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Meter(
+            'MEM',
+            data['mem'],
+            color: loadColor(data['mem']),
+            detail: data['memUsed'] is num && data['memTotal'] is num
+                ? '${_gb(data['memUsed'])} / ${_gb(data['memTotal'])} GB'
+                : null,
+          ),
+          const SizedBox(height: 10),
+          Meter(
+            'DISK',
+            data['disk'],
+            color: loadColor(data['disk']),
+            detail: data['diskFree'] is num
+                ? '${_gb(data['diskFree'])} GB free'
+                : null,
+          ),
+        ],
+      );
+      final processor = switch (view) {
+        BoardView.bars => Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Meter('CPU', data['cpu'], color: loadColor(data['cpu'])),
+            const SizedBox(height: 10),
+            Meter('GPU', data['gpu'], color: blue),
+          ],
+        ),
+        BoardView.radial => Row(
+          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Gauge(
+              label: 'CPU',
+              value: data['cpu'],
+              color: loadColor(data['cpu']),
+            ),
+            const SizedBox(width: 14),
+            Gauge(label: 'GPU', value: data['gpu'], color: blue),
+          ],
+        ),
+        _ => _History(data),
+      };
+
+      if (stack) {
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            header,
+            const SizedBox(height: 12),
+            processor,
+            const SizedBox(height: 10),
+            usage,
+            if (bars && data['topProc'] is String)
+              Padding(
+                padding: const EdgeInsets.only(top: 10),
+                child: Text(
+                  '${data['topProc']}  ${metric(data['topPct'])}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: _subtext,
+                ),
+              ),
+          ],
+        );
+      }
+      final readings = Row(
+        children: [
+          if (roomy) ...[
+            Expanded(flex: 4, child: header),
+            const SizedBox(width: 16),
+          ],
+          processor,
+          const SizedBox(width: 22),
+          Expanded(flex: 5, child: usage),
+        ],
+      );
+      if (roomy) return readings;
+      return Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [header, const SizedBox(height: 12), readings],
+      );
+    },
+  );
+}
+
+class _MachineHeader extends StatelessWidget {
+  const _MachineHeader(this.data, {required this.vertical});
+  final Json data;
+  final bool vertical;
 
   @override
   Widget build(BuildContext context) {
@@ -169,169 +280,111 @@ class MachineTile extends StatelessWidget {
       'WINDOWS' => Icons.window_outlined,
       _ => Icons.computer,
     };
-    final identity = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
+    final status = data['status'] as String? ?? 'connecting';
+    final name = Row(
       children: [
-        Row(
-          children: [
-            Icon(osIcon, size: 17, color: ink),
-            const SizedBox(width: 6),
-            Expanded(
-              child: Text(
-                (data['name'] as String? ?? data['id'] as String).toUpperCase(),
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontWeight: FontWeight.w700),
-              ),
-            ),
-          ],
+        Icon(osIcon, size: 17, color: ink),
+        const SizedBox(width: 7),
+        Flexible(
+          child: Text(
+            (data['name'] as String? ?? data['id'] as String).toUpperCase(),
+            style: _title,
+          ),
         ),
-        Text(
-          data['address'] as String? ?? '',
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: caption,
-        ),
-        if (data['cores'] != null)
-          Text('${data['cores']} CPU cores', style: caption),
-        Text(uptime(data['uptime']), style: caption),
-        Badge(data['status'] as String? ?? 'connecting'),
       ],
     );
-    final readings = [
-      const SizedBox(width: 4),
-      Expanded(
-        child: Stat(
-          'MEM',
-          data['mem'],
-          data['memUsed'] is num && data['memTotal'] is num
-              ? '${data['memUsed']} / ${data['memTotal']} GB'
-              : null,
-          detail: data['vram'] is num ? 'VRAM ${metric(data['vram'])}' : null,
-        ),
-      ),
-      Expanded(
-        child: Stat(
-          'DISK',
-          data['disk'],
-          data['diskFree'] is num ? '${data['diskFree']} GB free' : null,
-        ),
-      ),
-    ];
-    if (view == BoardView.bars) {
+    final address = Text(data['address'] as String? ?? '', style: _subtext);
+    final elapsed = uptime(data['uptime']);
+    final metadata = [
+      if (data['cores'] != null) '${data['cores']} cores',
+      if (elapsed.isNotEmpty) 'Up $elapsed',
+    ].join('  ·  ');
+    final details = Text(
+      metadata,
+      textAlign: vertical ? TextAlign.start : TextAlign.end,
+      style: _subtext,
+    );
+    final vram = Text(
+      'VRAM ${metric(data['vram'])}',
+      style: _subtext.copyWith(color: loadColor(data['vram'])),
+    );
+    if (vertical) {
       return Column(
+        mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        spacing: 3,
         children: [
-          identity,
-          Meter('CPU', data['cpu'], color: loadColor(data['cpu'])),
-          Meter('GPU', data['gpu'], color: blue),
-          Row(children: readings),
-          if (data['topProc'] is String)
-            Text(
-              '${data['topProc']}  ${metric(data['topPct'])}',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: caption,
-            ),
+          name,
+          address,
+          if (metadata.isNotEmpty) details,
+          if (data['vram'] is num) vram,
+          if (status != 'live') Badge(status),
         ],
       );
     }
     return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Expanded(flex: 3, child: identity),
-        if (view == BoardView.radial) ...[
-          Expanded(
-            flex: 2,
-            child: Gauge(
-              label: 'CPU',
-              value: data['cpu'],
-              color: loadColor(data['cpu']),
-            ),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: 3,
+            children: [name, address],
           ),
-          Expanded(
-            flex: 2,
-            child: Gauge(label: 'GPU', value: data['gpu'], color: blue),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            spacing: 3,
+            children: [
+              if (status != 'live') Badge(status),
+              if (metadata.isNotEmpty) details,
+              if (data['vram'] is num) vram,
+            ],
           ),
-        ] else
-          Expanded(
-            flex: 4,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Flexible(
-                      child: Text(
-                        'CPU ${metric(data['cpu'])}',
-                        style: TextStyle(
-                          color: loadColor(data['cpu']),
-                          fontWeight: FontWeight.w700,
-                        ),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    Flexible(
-                      child: Text(
-                        'GPU ${metric(data['gpu'])}',
-                        style: const TextStyle(color: blue, fontSize: 10),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  ],
-                ),
-                SizedBox(
-                  height: 32,
-                  width: double.infinity,
-                  child: CustomPaint(painter: Spark(objects(data['history']))),
-                ),
-              ],
-            ),
-          ),
-        ...readings,
+        ),
       ],
     );
   }
 }
 
-const caption = TextStyle(color: dim, fontSize: 10);
-
-class Stat extends StatelessWidget {
-  const Stat(this.name, this.value, this.sub, {super.key, this.detail});
-  final String name;
-  final dynamic value;
-  final String? sub;
-  final String? detail;
+class _History extends StatelessWidget {
+  const _History(this.data);
+  final Json data;
 
   @override
-  Widget build(BuildContext context) => Column(
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      Text(name, style: caption),
-      FittedBox(
-        fit: BoxFit.scaleDown,
-        child: Text(
-          metric(value),
-          style: TextStyle(
-            fontSize: 19,
-            fontWeight: FontWeight.w700,
-            color: loadColor(value),
-          ),
+  Widget build(BuildContext context) => SizedBox(
+    width: 118,
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Wrap(
+          spacing: 8,
+          children: [
+            for (final key in ['cpu', 'gpu'])
+              Text(
+                '${key.toUpperCase()} ${metric(data[key])}',
+                style: TextStyle(
+                  color: key == 'cpu' ? loadColor(data[key]) : blue,
+                  fontSize: 11,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+          ],
         ),
-      ),
-      if (sub != null)
-        Text(sub!, maxLines: 2, textAlign: TextAlign.center, style: caption),
-      if (detail != null)
-        Text(
-          detail!,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: caption,
+        const SizedBox(height: 6),
+        SizedBox(
+          height: 32,
+          width: double.infinity,
+          child: CustomPaint(painter: Spark(objects(data['history']))),
         ),
-    ],
+      ],
+    ),
   );
 }
+
+const caption = TextStyle(color: dim, fontSize: 10);
 
 class Gauge extends StatelessWidget {
   const Gauge({
@@ -345,44 +398,42 @@ class Gauge extends StatelessWidget {
   final Color color;
 
   @override
-  Widget build(BuildContext context) => Center(
-    child: ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 82, maxHeight: 82),
-      child: AspectRatio(
-        aspectRatio: 1,
-        child: Stack(
-          alignment: Alignment.center,
-          children: [
-            Positioned.fill(
-              child: CircularProgressIndicator(
-                value: fill(value) ?? 0,
-                color: color,
-                backgroundColor: line,
-                strokeWidth: 3,
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.all(6),
-              child: FittedBox(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      metric(value),
-                      style: TextStyle(
-                        color: value is num ? color : dim,
-                        fontWeight: FontWeight.w700,
-                        fontSize: 17,
-                      ),
-                    ),
-                    Text(label, style: caption),
-                  ],
-                ),
-              ),
-            ),
-          ],
+  Widget build(BuildContext context) => SizedBox.square(
+    dimension: 52,
+    child: Stack(
+      alignment: Alignment.center,
+      children: [
+        Positioned.fill(
+          child: CircularProgressIndicator(
+            value: fill(value) ?? 0,
+            color: color,
+            backgroundColor: line,
+            strokeWidth: 3,
+            strokeCap: StrokeCap.round,
+          ),
         ),
-      ),
+        Padding(
+          padding: const EdgeInsets.all(5),
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  metric(value),
+                  style: TextStyle(
+                    color: value is num ? color : dim,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 14,
+                    height: 1.15,
+                  ),
+                ),
+                Text(label, style: const TextStyle(fontSize: 9, color: dim)),
+              ],
+            ),
+          ),
+        ),
+      ],
     ),
   );
 }
@@ -402,32 +453,41 @@ class Meter extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Column(
+    mainAxisSize: MainAxisSize.min,
     children: [
       Row(
         children: [
+          Text(
+            label,
+            style: _subtext.copyWith(color: ink, fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(width: 6),
           Expanded(
             child: Text(
-              label.toUpperCase(),
-              style: caption,
-              overflow: TextOverflow.ellipsis,
+              detail ?? '',
+              textAlign: TextAlign.end,
+              style: _subtext,
             ),
           ),
-          if (detail != null) Text('${detail!}  ', style: caption),
+          const SizedBox(width: 10),
           Text(
             metric(value),
             style: TextStyle(
+              fontSize: 14,
+              height: 1.2,
               color: value is num ? color : dim,
               fontWeight: FontWeight.w700,
             ),
           ),
         ],
       ),
-      const SizedBox(height: 2),
+      const SizedBox(height: 5),
       LinearProgressIndicator(
         value: fill(value) ?? 0,
         color: color,
         backgroundColor: line,
-        minHeight: 5,
+        borderRadius: BorderRadius.circular(2),
+        minHeight: 3,
       ),
     ],
   );
@@ -475,123 +535,6 @@ class Spark extends CustomPainter {
 
   @override
   bool shouldRepaint(Spark oldDelegate) => oldDelegate.points != points;
-}
-
-class AccountTile extends StatelessWidget {
-  const AccountTile(this.data, this.now, {super.key});
-  final Json data;
-  final DateTime now;
-
-  int rank(Json w) {
-    final label = (w['label'] as String? ?? '').toLowerCase();
-    if (w['main'] == true) return 0;
-    if (w['kind'] == 'weekly' ||
-        label.contains('weekly') ||
-        label == 'seven day') {
-      return 1;
-    }
-    if (w['kind'] == 'monthly' || label.contains('monthly')) return 2;
-    return 3;
-  }
-
-  num? remaining(Json w) =>
-      w['used'] is num ? 100 - (w['used'] as num).clamp(0, 100) : null;
-
-  @override
-  Widget build(BuildContext context) {
-    final windows = objects(data['windows']);
-    final ranked = windows.indexed.toList()
-      ..sort((left, right) {
-        final byRank = rank(left.$2).compareTo(rank(right.$2));
-        return byRank == 0 ? left.$1.compareTo(right.$1) : byRank;
-      });
-    final primary = ranked.isEmpty ? null : ranked.first.$2;
-    final left = primary == null ? null : remaining(primary);
-    final label =
-        data['label'] as String? ?? data['vendor'] as String? ?? 'Account';
-    final status = data['status'] as String? ?? 'unavailable';
-    return Column(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                label.toUpperCase(),
-                style: const TextStyle(fontWeight: FontWeight.w700),
-              ),
-            ),
-            Text((data['host'] as String? ?? '').toUpperCase(), style: caption),
-            const SizedBox(width: 4),
-            Badge(status),
-          ],
-        ),
-        if (data['plan'] is String)
-          Text(
-            (data['plan'] as String).toUpperCase(),
-            style: const TextStyle(fontSize: 10, color: green),
-          ),
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 8),
-          child: Row(
-            children: [
-              SizedBox(
-                width: 68,
-                child: Gauge(
-                  label: 'LEFT',
-                  value: left,
-                  color: quotaColor(left),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      primary == null
-                          ? 'No quota reading'
-                          : '${metric(left)} left',
-                      style: TextStyle(
-                        fontSize: primary == null ? 12 : 22,
-                        fontWeight: FontWeight.w700,
-                        color: quotaColor(left),
-                      ),
-                    ),
-                    if (primary != null)
-                      Text('${primary['label']}', style: caption),
-                    for (final (_, window) in ranked.skip(1))
-                      Meter(
-                        '${window['label']}',
-                        remaining(window),
-                        color: quotaColor(remaining(window)),
-                        detail: window['resetAt'] == null
-                            ? null
-                            : countdown(window['resetAt'], now),
-                      ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-        if (data['message'] is String)
-          Text(data['message'] as String, style: caption),
-        const Divider(height: 8, color: line),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            const Text('RESET IN', style: caption),
-            Text(
-              countdown(primary?['resetAt'], now),
-              style: const TextStyle(fontWeight: FontWeight.w700),
-            ),
-          ],
-        ),
-      ],
-    );
-  }
 }
 
 class UsageTotals extends StatelessWidget {

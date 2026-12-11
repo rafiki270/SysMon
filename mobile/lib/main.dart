@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:nsd/nsd.dart' as nsd;
 
+import 'account_board.dart';
 import 'board.dart';
 import 'dashboard_api.dart';
 import 'dashboard_discovery.dart';
@@ -293,15 +294,17 @@ class _DashboardPageState extends State<DashboardPage> {
         '${_now.year}-${_now.month.toString().padLeft(2, '0')}-${_now.day.toString().padLeft(2, '0')}';
     final stamp =
         '$date  ${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
+    final width = MediaQuery.sizeOf(context).width;
+    final singleLine = wide && width >= 720;
     final heading = Row(
       children: [
-        Flexible(
+        Expanded(
           child: Text(
             'OPS · ${_view.title.toUpperCase()}',
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(
               fontWeight: FontWeight.w700,
-              fontSize: 12,
+              fontSize: 13,
               letterSpacing: 1,
             ),
           ),
@@ -310,21 +313,23 @@ class _DashboardPageState extends State<DashboardPage> {
         Icon(Icons.circle, size: 7, color: statusColor),
         const SizedBox(width: 4),
         Text(status, style: caption),
-        const SizedBox(width: 10),
-        Text(stamp, style: caption),
+        if (width >= 600) ...[
+          const SizedBox(width: 12),
+          Text(stamp, style: caption),
+          const SizedBox(width: 12),
+        ],
       ],
     );
     final controls = Row(
-      mainAxisSize: MainAxisSize.min,
+      spacing: 6,
       children: [
         for (final view in BoardView.values)
-          Padding(
-            padding: const EdgeInsets.only(left: 4),
+          Expanded(
             child: OutlinedButton(
               onPressed: () => _select(view),
               style: OutlinedButton.styleFrom(
-                minimumSize: const Size(43, 40),
-                padding: const EdgeInsets.symmetric(horizontal: 8),
+                minimumSize: const Size(0, 36),
+                padding: EdgeInsets.zero,
                 backgroundColor: _view == view ? green : Colors.transparent,
                 foregroundColor: _view == view ? background : dim,
                 side: BorderSide(color: _view == view ? green : line),
@@ -332,7 +337,7 @@ class _DashboardPageState extends State<DashboardPage> {
                   borderRadius: BorderRadius.circular(3),
                 ),
               ),
-              child: Text(view.short),
+              child: FittedBox(fit: BoxFit.scaleDown, child: Text(view.short)),
             ),
           ),
       ],
@@ -346,19 +351,24 @@ class _DashboardPageState extends State<DashboardPage> {
             children: [
               Padding(
                 padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 4,
+                  horizontal: 16,
+                  vertical: 6,
                 ),
-                child: wide
+                child: singleLine
                     ? Row(
                         children: [
                           Expanded(child: heading),
-                          controls,
+                          SizedBox(width: 272, child: controls),
                         ],
                       )
                     : Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [heading, controls],
+                        children: [
+                          const SizedBox(height: 4),
+                          heading,
+                          const SizedBox(height: 5),
+                          controls,
+                        ],
                       ),
               ),
               const Divider(height: 1, color: line),
@@ -389,34 +399,25 @@ class _DashboardPageState extends State<DashboardPage> {
                             child: const Text('Connect to a SysMon server'),
                           ),
                         )
+                      : _view == BoardView.accounts
+                      ? AccountBoard(
+                          accounts: accounts,
+                          machines: machines,
+                          now: _now,
+                          usage: _snapshot?['usage'] is Json
+                              ? {
+                                  ..._snapshot!['usage'] as Json,
+                                  if (_problem != null) 'status': 'stale',
+                                }
+                              : null,
+                        )
                       : BoardGrid(
                           view: _view,
                           wide: wide,
-                          items: _view == BoardView.accounts
-                              ? [
-                                  for (final a in accounts)
-                                    AccountTile(
-                                      a,
-                                      _now,
-                                      key: ValueKey(a['id']),
-                                    ),
-                                ]
-                              : [
-                                  for (final m in machines)
-                                    MachineTile(
-                                      m,
-                                      _view,
-                                      key: ValueKey(m['id']),
-                                    ),
-                                ],
-                          footer:
-                              _view == BoardView.accounts &&
-                                  _snapshot?['usage'] is Json
-                              ? UsageTotals({
-                                  ..._snapshot!['usage'] as Json,
-                                  if (_problem != null) 'status': 'stale',
-                                })
-                              : null,
+                          items: [
+                            for (final m in machines)
+                              MachineTile(m, _view, key: ValueKey(m['id'])),
+                          ],
                         ),
                 ),
               ),

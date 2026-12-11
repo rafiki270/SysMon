@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nsd/nsd.dart' as nsd;
+import 'package:sysmon/account_board.dart';
 import 'package:sysmon/board.dart';
 import 'package:sysmon/dashboard_api.dart';
 import 'package:sysmon/dashboard_discovery.dart';
@@ -61,7 +62,6 @@ void main() {
             view: BoardView.radial,
             wide: wide,
             items: const [Text('Machine one'), Text('Machine two')],
-            footer: null,
           ),
         ),
       );
@@ -81,4 +81,170 @@ void main() {
       );
     },
   );
+
+  testWidgets(
+    'machine readings fit a phone and round incoming GB measurements',
+    (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 440,
+              child: BoardGrid(
+                view: BoardView.radial,
+                wide: false,
+                items: [
+                  MachineTile({
+                    'name': 'Maxis',
+                    'status': 'live',
+                    'address': '192.168.1.90',
+                    'cpu': 100,
+                    'gpu': 0,
+                    'mem': 59,
+                    'memUsed': 79.080329216,
+                    'memTotal': 134.55532,
+                    'disk': 97,
+                    'diskFree': 56.506130432,
+                    'vram': 90,
+                  }, BoardView.radial),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(tester.getSize(find.byType(Gauge).first).width, lessThan(60));
+      expect(find.text('VRAM 90%'), findsOneWidget);
+      final memory = tester.getRect(find.text('79.1 / 134.6 GB'));
+      final disk = tester.getRect(find.text('56.5 GB free'));
+      expect(memory.bottom, lessThan(disk.top));
+      expect(disk.right, lessThan(tester.getRect(find.text('97%')).left));
+    },
+  );
+
+  testWidgets('AI places real windows on their provider and machine', (
+    tester,
+  ) async {
+    final accounts = <Json>[
+      {'id': 'other', 'vendor': 'Muse', 'host': 'minis'},
+      {
+        'id': 'glm',
+        'vendor': 'GLM',
+        'label': 'Claude Code (GLM)',
+        'host': 'maxis',
+      },
+      {'id': 'grok', 'vendor': 'Grok', 'host': 'minis'},
+      {
+        'id': 'gemini',
+        'vendor': 'Antigravity',
+        'host': 'dictator',
+        'windows': [
+          {'label': 'Gemini · weekly', 'used': 70},
+          {'label': 'Claude & GPT · weekly', 'used': 99},
+        ],
+      },
+      {
+        'id': 'claude',
+        'vendor': 'Claude',
+        'host': 'dictator',
+        'windows': [
+          {'label': 'Weekly · Opus', 'used': 53},
+          {'label': 'Weekly · Fable', 'used': 76},
+          {'label': 'Weekly', 'used': 100},
+          {'label': 'five hour', 'used': 5},
+        ],
+      },
+      {
+        'id': 'codex',
+        'vendor': 'Codex',
+        'host': 'minis',
+        'windows': [
+          {'label': 'Weekly', 'used': 2},
+        ],
+      },
+      {
+        'id': 'codex2',
+        'vendor': 'Codex',
+        'host': 'maxis',
+        'windows': [
+          {'label': 'Weekly', 'used': 22},
+        ],
+      },
+      {
+        'id': 'kimi',
+        'vendor': 'Kimi',
+        'host': 'dictator',
+        'windows': [
+          {'label': 'month_code', 'used': 30},
+          {'label': '5h', 'used': 0},
+          {'label': 'month_total', 'used': 12},
+        ],
+      },
+    ];
+    expect(orderedAccounts(accounts).map((a) => a['id']), [
+      'codex',
+      'codex2',
+      'claude',
+      'gemini',
+      'kimi',
+      'glm',
+      'grok',
+      'other',
+    ]);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(440, 1400);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: AccountBoard(
+            now: DateTime(2026),
+            accounts: accounts,
+            machines: const [
+              {'id': 'minis', 'name': 'Minis'},
+              {'id': 'maxis', 'name': 'Maxis'},
+              {'id': 'dictator', 'name': 'dictator', 'os': 'MAC'},
+            ],
+          ),
+        ),
+      ),
+    );
+    Finder tile(String id) => find.byWidgetPredicate(
+      (widget) => widget is AccountTile && widget.data['id'] == id,
+    );
+    Finder inside(String id, Finder match) =>
+        find.descendant(of: tile(id), matching: match);
+    expect(inside('codex', find.byType(Gauge)), findsOneWidget);
+    expect(inside('codex', find.text('Minis')), findsOneWidget);
+    expect(inside('codex2', find.text('Maxis')), findsOneWidget);
+    expect(inside('claude', find.text('Mac · dictator')), findsOneWidget);
+    expect(inside('claude', find.byType(Gauge)), findsNWidgets(3));
+    expect(inside('claude', find.text('Fable')), findsOneWidget);
+    expect(inside('claude', find.text('24%')), findsOneWidget);
+    expect(inside('gemini', find.byType(Gauge)), findsOneWidget);
+    expect(inside('kimi', find.byType(Gauge)), findsNWidgets(2));
+    expect(inside('kimi', find.text('Monthly')), findsOneWidget);
+    expect(inside('kimi', find.text('5h')), findsOneWidget);
+    expect(inside('kimi', find.text('70% left')), findsOneWidget);
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+    expect(find.textContaining('Opus'), findsNothing);
+    expect(find.textContaining('Claude & GPT'), findsNothing);
+    expect(find.text('GLM'), findsOneWidget);
+    expect(find.text('GEMINI'), findsOneWidget);
+    expect(
+      tester.getSize(tile('claude')).width,
+      greaterThan(2 * tester.getSize(tile('codex')).width),
+    );
+    tester.view.physicalSize = const Size(1100, 720);
+    await tester.pumpAndSettle();
+    expect(
+      tester.getTopLeft(tile('claude')).dy,
+      tester.getTopLeft(tile('codex')).dy,
+    );
+    expect(
+      tester.getTopLeft(tile('glm')).dy,
+      lessThan(tester.getBottomLeft(tile('kimi')).dy),
+    );
+  });
 }
