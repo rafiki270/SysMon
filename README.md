@@ -17,12 +17,18 @@ start the server with these environment variables:
 | `SYSMON_DASHBOARD_HOST` | `0.0.0.0` for the LAN listener |
 | `SYSMON_DASHBOARD_CERT` | Path to the server TLS certificate in PEM format |
 | `SYSMON_DASHBOARD_KEY` | Path to the matching private key |
-| `SYSMON_DASHBOARD_PUBLIC_URL` | HTTPS origin clients can reach, for example `https://dictator.local:7740` |
+| `SYSMON_DASHBOARD_PUBLIC_URL` | HTTPS IPv4 origin that clients can reach, for example `https://192.168.1.229:7740` |
+| `SYSMON_DASHBOARD_NETWORK_CIDRS` | Comma-separated IPv4 networks allowed to read the dashboard and manage its accounts, for example `192.168.1.0/24` |
 | `SYSMON_USERDATA` | Optional directory for configuration and the owner-only access tokens |
 
-Open **SET → SysMon server → Copy connection code** on the server computer.
-Paste the code into **SET** on another desktop or in Flutter. The code grants
-access to the board and account management and pins the server certificate.
+SysMon advertises eligible LAN servers through Bonjour as `_sysmon-board._tcp`.
+Clients use the only server they find or let you choose one in **SET**. They
+save its IPv4 address, HTTPS port and certificate fingerprint for later
+connections, including when discovery is unavailable. For Twingate, make the
+advertised IPv4 address and TCP port reachable as a Resource. The server checks
+the TCP peer address against the configured networks. For a Twingate
+connection that peer is the Connector.
+
 For an independently managed service, use your OS service manager to run
 `node app/server.cjs` with the same environment.
 

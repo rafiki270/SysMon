@@ -8,64 +8,91 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 typedef Json = Map<String, dynamic>;
 
 class DashboardConnection {
-  DashboardConnection._(this.base, this.token, this.pin);
+  DashboardConnection._(this.id, this.name, this.ip, this.port, this.pin);
 
-  factory DashboardConnection.fromCode(String code) {
+  static DashboardConnection? tryParse(dynamic data) {
+    if (data is! Json) return null;
+    final id = data['id'];
+    final name = data['name'];
+    final ip = data['ip'];
+    final port = data['port'];
+    final pin = data['pin'];
+    if (id is! String ||
+        !RegExp(r'^[A-Za-z0-9_-]{32,128}$').hasMatch(id) ||
+        name is! String ||
+        name.trim().isEmpty ||
+        ip is! String ||
+        InternetAddress.tryParse(ip)?.type != InternetAddressType.IPv4 ||
+        port is! int ||
+        port < 1 ||
+        port > 65535 ||
+        pin is! String ||
+        !RegExp(r'^[a-f0-9]{64}$').hasMatch(pin)) {
+      return null;
+    }
+    return DashboardConnection._(id, name.trim(), ip, port, pin);
+  }
+
+  static DashboardConnection? saved(String? value) {
+    if (value == null) return null;
     try {
-      final data =
-          jsonDecode(
-                utf8.decode(base64Url.decode(base64Url.normalize(code.trim()))),
-              )
-              as Json;
-      final base = Uri.parse(data['url'] as String);
-      final token = data['token'] as String;
-      final pin = (data['pin'] as String? ?? '').toLowerCase();
-      if (base.scheme != 'https' ||
-          base.host.isEmpty ||
-          base.userInfo.isNotEmpty ||
-          (base.path.isNotEmpty && base.path != '/') ||
-          base.hasQuery ||
-          base.hasFragment ||
-          !RegExp(r'^[A-Za-z0-9_-]{32,128}$').hasMatch(token) ||
-          (pin.isNotEmpty && !RegExp(r'^[0-9a-f]{64}$').hasMatch(pin))) {
-        throw const FormatException();
-      }
-      return DashboardConnection._(base, token, pin);
+      return tryParse(jsonDecode(value));
     } catch (_) {
-      throw const FormatException(
-        'Enter a valid SysMon server connection code.',
-      );
+      return null;
     }
   }
 
-  final Uri base;
-  final String token;
+  static DashboardConnection? legacy(String? value) {
+    if (value == null) return null;
+    try {
+      final old =
+          jsonDecode(utf8.decode(base64Url.decode(base64Url.normalize(value))))
+              as Json;
+      final url = Uri.parse(old['url'] as String);
+      if (url.scheme != 'https') return null;
+      return tryParse({
+        'id': old['pin'],
+        'name': 'Saved SysMon server',
+        'ip': url.host,
+        'port': url.port,
+        'pin': old['pin'],
+      });
+    } catch (_) {
+      return null;
+    }
+  }
+
+  final String id;
+  final String name;
+  final String ip;
+  final int port;
   final String pin;
+
+  String get key => '$id:$pin';
+  Uri get base => Uri(scheme: 'https', host: ip, port: port);
+  String get label => '$name · $ip:$port';
+  String serialize() =>
+      jsonEncode({'id': id, 'name': name, 'ip': ip, 'port': port, 'pin': pin});
 }
 
 class DashboardApi {
   DashboardApi(this.connection)
-    : _client = HttpClient(
-        context: connection.pin.isEmpty
-            ? null
-            : SecurityContext(withTrustedRoots: false),
-      ) {
+    : _client = HttpClient(context: SecurityContext(withTrustedRoots: false)) {
     _client.connectionTimeout = const Duration(seconds: 5);
     _client.findProxy = (_) => 'DIRECT';
-    if (connection.pin.isNotEmpty) {
-      _client.badCertificateCallback = (certificate, host, port) =>
-          host == connection.base.host &&
-          port == connection.base.port &&
-          sha256.convert(certificate.der).toString() == connection.pin &&
-          DateTime.now().isBefore(certificate.endValidity) &&
-          DateTime.now().isAfter(certificate.startValidity);
-    }
+    _client.badCertificateCallback = (certificate, host, port) =>
+        host == connection.base.host &&
+        port == connection.base.port &&
+        sha256.convert(certificate.der).toString() == connection.pin &&
+        DateTime.now().isBefore(certificate.endValidity) &&
+        DateTime.now().isAfter(certificate.startValidity);
   }
 
   final DashboardConnection connection;
   final HttpClient _client;
   static const storage = FlutterSecureStorage();
-  static const connectionKey = 'sysmon.dashboard';
+  static const selectionKey = 'sysmon.server';
+  static const previousSelectionKey = 'sysmon.dashboard';
   static const maxBody = 8 * 1024 * 1024;
 
   Future<Json> read(String path, [Json? body]) async {
@@ -86,10 +113,6 @@ class DashboardApi {
     final url = connection.base.replace(path: '/v1/$path');
     final request = await _client.openUrl(body == null ? 'GET' : 'POST', url);
     request.followRedirects = false;
-    request.headers.set(
-      HttpHeaders.authorizationHeader,
-      'Bearer ${connection.token}',
-    );
     if (body != null) {
       request.headers.contentType = ContentType.json;
       request.write(jsonEncode(body));

@@ -1,9 +1,11 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:nsd/nsd.dart' as nsd;
 
 import 'board.dart';
 import 'dashboard_api.dart';
+import 'dashboard_discovery.dart';
 import 'settings_screen.dart';
 
 void main() {
@@ -56,7 +58,12 @@ class _DashboardPageState extends State<DashboardPage> {
   DateTime _lastSelection = DateTime.now();
   Timer? _clock;
   Timer? _poller;
-  bool _pollInProgress = false;
+  DashboardApi? _polling;
+  nsd.Discovery? _discovery;
+  List<DashboardConnection> _servers = [];
+  Timer? _discoveryTimer;
+  bool _searching = true;
+  bool _startingDiscovery = false;
   bool _loading = true;
   bool _foreground = true;
   int _flipSeconds = 0;
@@ -69,6 +76,7 @@ class _DashboardPageState extends State<DashboardPage> {
       onResume: () {
         _foreground = true;
         _poll();
+        if (!_loading && _discovery == null) unawaited(_browse());
       },
       onPause: () => _foreground = false,
     );
@@ -92,43 +100,80 @@ class _DashboardPageState extends State<DashboardPage> {
   }
 
   Future<void> _restore() async {
+    final result = await Future.wait([
+      DashboardApi.storage.read(key: DashboardApi.selectionKey),
+      DashboardApi.storage.read(key: DashboardApi.previousSelectionKey),
+      DashboardApi.storage.read(key: 'sysmon.flip'),
+      DashboardApi.storage.read(key: 'sysmon.layout'),
+    ]).catchError((_) => <String?>[null, null, null, null]);
+    if (!mounted) return;
+    final saved =
+        DashboardConnection.saved(result[0]) ??
+        DashboardConnection.legacy(result[1]);
+    setState(() {
+      _api = saved == null ? null : DashboardApi(saved);
+      _flipSeconds = int.tryParse(result[2] ?? '') ?? 0;
+      _performance = BoardView.values.firstWhere(
+        (value) =>
+            value.name == result[3] && value.index < BoardView.accounts.index,
+        orElse: () => BoardView.radial,
+      );
+      _view = _api == null ? BoardView.settings : _performance;
+      _loading = false;
+    });
+    if (saved != null && result[0] == null) unawaited(_remember(saved));
+    unawaited(_poll());
+    unawaited(_browse());
+  }
+
+  Future<void> _browse() async {
+    if (_startingDiscovery || _discovery != null) return;
+    _startingDiscovery = true;
     try {
-      final result = await Future.wait([
-        DashboardApi.storage.read(key: DashboardApi.connectionKey),
-        DashboardApi.storage.read(key: 'sysmon.flip'),
-        DashboardApi.storage.read(key: 'sysmon.layout'),
-      ]);
-      if (!mounted) return;
-      setState(() {
-        final code = result.first;
-        _api = code == null
-            ? null
-            : DashboardApi(DashboardConnection.fromCode(code));
-        _flipSeconds = int.tryParse(result[1] ?? '') ?? 0;
-        _performance = BoardView.values.firstWhere(
-          (value) =>
-              value.name == result[2] && value.index < BoardView.accounts.index,
-          orElse: () => BoardView.radial,
-        );
-        _view = _api == null ? BoardView.settings : _performance;
-        _loading = false;
-      });
-      await _poll();
-    } catch (_) {
-      if (mounted) {
-        setState(() {
-          _loading = false;
-          _view = BoardView.settings;
-          _problem = 'Could not load the saved connection.';
-        });
+      final discovery = await nsd.startDiscovery(dashboardServiceType);
+      if (!mounted) {
+        await nsd.stopDiscovery(discovery);
+        return;
       }
+      _discovery = discovery;
+      discovery.addListener(_serversChanged);
+      _discoveryTimer = Timer(const Duration(seconds: 2), () {
+        if (!mounted) return;
+        setState(() => _searching = false);
+        _serversChanged();
+      });
+      _serversChanged();
+    } catch (_) {
+      if (mounted) setState(() => _searching = false);
+    } finally {
+      _startingDiscovery = false;
     }
+  }
+
+  void _serversChanged() {
+    if (!mounted) return;
+    final servers = <String, DashboardConnection>{};
+    for (final advertisement in _discovery?.services ?? <nsd.Service>[]) {
+      final server = discoveredServer(advertisement);
+      if (server != null) servers[server.key] = server;
+    }
+    setState(
+      () =>
+          _servers = servers.values.toList()
+            ..sort((a, b) => a.name.compareTo(b.name)),
+    );
+    if (_searching) return;
+    final current = _api?.connection;
+    final selected = discoverSelection(current, _servers);
+    if (selected == null || selected.serialize() == current?.serialize())
+      return;
+    _connect(selected, showBoard: current == null);
   }
 
   Future<void> _poll() async {
     final api = _api;
-    if (!_foreground || _pollInProgress || api == null) return;
-    _pollInProgress = true;
+    if (!_foreground || api == null || _polling == api) return;
+    _polling = api;
     try {
       final value = await api.read('snapshot');
       if (!mounted || _api != api) return;
@@ -141,43 +186,33 @@ class _DashboardPageState extends State<DashboardPage> {
         setState(() => _problem = 'SysMon server offline. Reconnecting…');
       }
     } finally {
-      _pollInProgress = false;
+      if (_polling == api) _polling = null;
     }
   }
 
-  Future<void> _connect(String code) async {
-    final next = DashboardApi(DashboardConnection.fromCode(code));
+  Future<void> _remember(DashboardConnection server) async {
     try {
-      final first = await next.read('snapshot');
       await DashboardApi.storage.write(
-        key: DashboardApi.connectionKey,
-        value: code.trim(),
+        key: DashboardApi.selectionKey,
+        value: server.serialize(),
       );
-      if (!mounted) {
-        next.close();
-        return;
-      }
-      _api?.close();
-      setState(() {
-        _api = next;
-        _snapshot = first;
-        _problem = null;
-      });
+      await DashboardApi.storage.delete(key: DashboardApi.previousSelectionKey);
     } catch (_) {
-      next.close();
-      rethrow;
+      if (mounted)
+        setState(() => _problem = 'Could not save this server selection.');
     }
   }
 
-  Future<void> _disconnect() async {
-    await DashboardApi.storage.delete(key: DashboardApi.connectionKey);
-    if (!mounted) return;
+  void _connect(DashboardConnection server, {bool showBoard = false}) {
     _api?.close();
     setState(() {
-      _api = null;
+      _api = DashboardApi(server);
       _snapshot = null;
       _problem = null;
+      if (showBoard) _view = _performance;
     });
+    unawaited(_remember(server));
+    unawaited(_poll());
   }
 
   void _select(BoardView view) {
@@ -220,6 +255,12 @@ class _DashboardPageState extends State<DashboardPage> {
     _clock?.cancel();
     _poller?.cancel();
     _lifecycle.dispose();
+    _discoveryTimer?.cancel();
+    final discovery = _discovery;
+    if (discovery != null) {
+      discovery.removeListener(_serversChanged);
+      unawaited(nsd.stopDiscovery(discovery).catchError((_) {}));
+    }
     _api?.close();
     super.dispose();
   }
@@ -327,8 +368,9 @@ class _DashboardPageState extends State<DashboardPage> {
                       ? SettingsScreen(
                           api: _api,
                           problem: _problem,
-                          onConnect: _connect,
-                          onDisconnect: _disconnect,
+                          servers: _servers,
+                          searching: _searching,
+                          onSelectServer: _connect,
                           flipSeconds: _flipSeconds,
                           onFlipChanged: _setFlip,
                         )

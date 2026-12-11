@@ -19,7 +19,7 @@ test('dashboard authenticates reads and mutations, persists account changes, and
   const service = await startDashboard({ monitor, token: 'test-dashboard-key', port: 0 });
   t.after(() => service.stop());
   const active = service.local;
-  await assert.rejects(request({ ...active, token: 'wrong' }, 'snapshot'), /access code/);
+  await assert.rejects(request({ ...active, token: 'wrong' }, 'snapshot'), /cannot access the SysMon dashboard/);
   assert.equal((await fetch(active.url + '/v1/snapshot', { headers: { Origin: 'https://other.example', Authorization: 'Bearer ' + active.token } })).status, 403);
   await assert.rejects(request(active, 'accounts', { action: 'add', host: 'elsewhere', vendor: 'Codex' }), /supported provider/);
   await request(active, 'accounts', { action: 'add', host: 'maxis', vendor: 'Codex', label: 'Work Codex' });

@@ -1,32 +1,56 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nsd/nsd.dart' as nsd;
 import 'package:sysmon/board.dart';
 import 'package:sysmon/dashboard_api.dart';
+import 'package:sysmon/dashboard_discovery.dart';
 
 void main() {
-  test('mobile connection code requires HTTPS and preserves the TLS pin', () {
-    final pin = List.filled(64, 'a').join();
-    String code(String url) => base64Url.encode(
-      utf8.encode(
-        jsonEncode({
-          'url': url,
-          'token': List.filled(43, 'x').join(),
-          'pin': pin,
-        }),
-      ),
-    );
-    final config = DashboardConnection.fromCode(
-      code('https://dictator.local:7740'),
-    );
-    expect(config.base.host, 'dictator.local');
-    expect(config.pin, pin);
-    expect(
-      () => DashboardConnection.fromCode(code('http://dictator.local:7740')),
-      throwsFormatException,
-    );
-  });
+  test(
+    'DNS-SD uses the advertised IPv4 address and keeps the saved server',
+    () {
+      final pin = List.filled(64, 'a').join();
+      final id = List.filled(43, 'x').join();
+      nsd.Service advertisement(String ip, String name, String serverId) =>
+          nsd.Service(
+            name: name,
+            host: 'dictator.local',
+            port: 7740,
+            txt: {
+              'v': Uint8List.fromList(utf8.encode('1')),
+              'ip': Uint8List.fromList(utf8.encode(ip)),
+              'id': Uint8List.fromList(utf8.encode(serverId)),
+              'pin': Uint8List.fromList(utf8.encode(pin)),
+            },
+          );
+      final a = discoveredServer(
+        advertisement('192.168.1.229', 'Dictator', id),
+      )!;
+      final b = discoveredServer(
+        advertisement(
+          '192.168.1.182',
+          'Liberator',
+          List.filled(43, 'y').join(),
+        ),
+      )!;
+      final moved = discoveredServer(
+        advertisement('192.168.1.230', 'Dictator', id),
+      )!;
+      expect(a.base.toString(), 'https://192.168.1.229:7740');
+      expect(DashboardConnection.saved(a.serialize())!.key, a.key);
+      expect(
+        discoveredServer(advertisement('dictator.local', 'Dictator', id)),
+        isNull,
+      );
+      expect(discoverSelection(null, [a]), a);
+      expect(discoverSelection(null, [a, b]), isNull);
+      expect(discoverSelection(a, []), a);
+      expect(discoverSelection(a, [b, moved]), moved);
+    },
+  );
 
   testWidgets(
     'portrait stacks the same panels shown side by side in landscape',

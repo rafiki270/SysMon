@@ -117,9 +117,8 @@ app.whenReady().then(() => {
     if (input.type === 'keyDown' && input.key === 'F11') win.setFullScreen(!win.isFullScreen());
   });
   handle('snapshot', () => dashboard?.state || monitor.state);
-  handle('dashboard:info', () => dashboard?.info() || { connected: true });
-  handle('dashboard:connect', code => dashboard.configure(code));
-  handle('dashboard:copy', () => { clipboard.writeText(dashboard.share()); return true; });
+  handle('dashboard:info', () => dashboard?.info() || { connected: true, selected: 'local', services: [{ key: 'local', name: 'This computer' }] });
+  handle('dashboard:select', key => dashboard.configure(key));
   handle('dashboard:accounts', () => dashboard ? dashboard.request('accounts') : monitor.describeAccounts());
   handle('dashboard:change', patch => dashboard ? dashboard.request('accounts', patch) : monitor.changeAccounts(patch));
   handle('dashboard:refresh', () => dashboard ? dashboard.request('refresh', {}) : true);

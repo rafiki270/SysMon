@@ -27,7 +27,11 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>SysMon connects to your dashboard server on your local network.</string>
+	<string>SysMon finds and connects to your dashboard server on your local network.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_sysmon-board._tcp</string>
+	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

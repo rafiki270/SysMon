@@ -361,36 +361,49 @@
   }
 
   function serverSettingsCard() {
-    const card = el('div', 'scard server-settings');
+    const card = mark(el('div', 'scard server-settings'), 'serverSettings');
     card.append(el('div', 'scard-title', 'SYSMON SERVER'));
     const message = el('div', 'scard-desc');
     message.setAttribute('role', 'status');
-    const connection = el('div', 'custom-controls');
-    const code = el('input', 'sinput connection-input');
-    code.type = 'password'; code.placeholder = 'Server connection code'; code.setAttribute('aria-label', code.placeholder);
-    const connect = el('button', 'sbtn', 'Connect');
-    const local = el('button', 'sbtn', 'Use local server');
-    const copy = el('button', 'sbtn', 'Copy connection code');
-    connection.append(code, connect, local, copy);
+    const picker = el('select', 'sinput server-picker');
+    picker.setAttribute('aria-label', 'SysMon server');
     const management = el('div', 'accounts-management');
-    const perform = async (operation, success) => {
+    let connectionKey, listKey;
+    const perform = async operation => {
       try {
         await operation();
-        if (success) message.textContent = success;
         await load();
       } catch (error) { message.textContent = error.message.replace(/^Error invoking remote method .*?: Error: /, ''); }
     };
-    connect.onclick = () => perform(async () => { await window.sysmon.connectDashboard(code.value); code.value = ''; });
-    local.onclick = () => perform(() => window.sysmon.connectDashboard('local'));
-    copy.onclick = () => perform(() => window.sysmon.copyDashboard(), 'Connection code copied');
-    async function load() {
+    picker.onchange = () => perform(() => window.sysmon.selectDashboard(picker.value));
+    async function updatePicker() {
       const info = await window.sysmon.dashboardInfo();
-      if (!board.contains(card)) return;
-      copy.hidden = !info.shareable;
-      local.hidden = !info.remote;
-      if (!message.textContent || message.textContent !== 'Connection code copied') {
-        message.textContent = info.url ? info.url + (info.connected ? ' · connected' : ' · offline') : 'Local dashboard';
+      if (!board.contains(card)) return null;
+      const key = JSON.stringify([info.selected, info.services]);
+      if (key !== listKey) {
+        listKey = key;
+        const placeholder = el('option', null, 'Choose a server');
+        placeholder.value = '';
+        placeholder.disabled = true;
+        picker.replaceChildren(placeholder);
+        for (const server of info.services) {
+          const suffix = server.url ? ' · ' + new URL(server.url).host : '';
+          const option = el('option', null, server.name + suffix + (server.discovered === false ? ' · saved' : ''));
+          option.value = server.key;
+          picker.append(option);
+        }
+        picker.value = info.selected || '';
       }
+      picker.disabled = info.services.length === 0;
+      const selected = info.services.find(server => server.key === info.selected);
+      message.textContent = selected
+        ? (info.connected ? 'Connected' : 'Reconnecting to saved server')
+        : info.searching ? 'Looking for SysMon servers…' : info.services.length ? 'Select a server to connect' : 'No SysMon servers found';
+      return info;
+    }
+    async function load(current) {
+      const info = current || await updatePicker();
+      if (!info?.connected) { management.replaceChildren(); return; }
       const config = await window.sysmon.accountConfig();
       if (!board.contains(card)) return;
       management.replaceChildren();
@@ -438,8 +451,16 @@
       form.append(host, provider, add);
       management.append(form);
     }
-    card.append(message, connection, management);
-    queueMicrotask(() => load().catch(error => { message.textContent = error.message; }));
+    card.append(picker, message, management);
+    card.syncServers = async () => {
+      const info = await updatePicker();
+      if (!info) return;
+      const next = JSON.stringify([info.selected, info.connected]);
+      if (next === connectionKey) return;
+      connectionKey = next;
+      await load(info);
+    };
+    queueMicrotask(() => card.syncServers().catch(error => { message.textContent = error.message; }));
     return card;
   }
 
@@ -743,7 +764,7 @@
     const bs = F.boardStatus(state.machines);
     const dot = f(board, 'dot');
     if (dot) dot.className = `dot ${bs}`;
-    setText(board, 'dotLabel', state.connectionError ? 'server offline' : bs);
+    setText(board, 'dotLabel', state.connectionError || bs);
     for (const m of state.machines) patchMachine(m);
     for (const a of state.accounts) patchAccount(a);
     const usage = f(board, 'usage');
@@ -816,6 +837,7 @@
       state = s;
       if (rebuild) applyLayout(layout);
       else patch();
+      f(board, 'serverSettings')?.syncServers().catch(() => {});
     });
     lastFlipAt = Date.now();
     applyLayout(settings.layout);

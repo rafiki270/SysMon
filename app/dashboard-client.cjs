@@ -25,7 +25,10 @@ function pinnedAgent(pin) {
     socket.once('error', onError);
     socket.once('secureConnect', () => {
       socket.removeListener('error', onError);
-      if (socket.getPeerCertificate().fingerprint256?.replaceAll(':', '').toLowerCase() === pin) callback(null, socket);
+      const certificate = socket.getPeerCertificate();
+      const now = Date.now();
+      if (certificate.fingerprint256?.replaceAll(':', '').toLowerCase() === pin &&
+          Date.parse(certificate.valid_from) <= now && Date.parse(certificate.valid_to) >= now) callback(null, socket);
       else {
         socket.destroy();
         callback(new Error('Certificate fingerprint does not match'));
@@ -43,7 +46,7 @@ function request(config, route, body) {
       method: payload ? 'POST' : 'GET',
       agent: config.pin ? pinnedAgent(config.pin) : undefined,
       headers: {
-        Authorization: 'Bearer ' + config.token,
+        ...(config.token ? { Authorization: 'Bearer ' + config.token } : {}),
         ...(payload ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) } : {}),
       },
       signal: AbortSignal.timeout(5000),
@@ -69,13 +72,9 @@ function request(config, route, body) {
   });
 }
 
-function encodeConnection(config) {
-  return Buffer.from(JSON.stringify(config)).toString('base64url');
-}
-
 function decodeConnection(code) {
   try { return connection(JSON.parse(Buffer.from(String(code).trim(), 'base64url').toString('utf8'))); }
   catch { throw new Error('Invalid SysMon connection code'); }
 }
 
-module.exports = { request, connection, encodeConnection, decodeConnection, DEFAULT_URL, LOOPBACK };
+module.exports = { request, connection, decodeConnection, DEFAULT_URL, LOOPBACK };

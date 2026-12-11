@@ -8,15 +8,17 @@ class SettingsScreen extends StatefulWidget {
     super.key,
     required this.api,
     required this.problem,
-    required this.onConnect,
-    required this.onDisconnect,
+    required this.servers,
+    required this.searching,
+    required this.onSelectServer,
     required this.flipSeconds,
     required this.onFlipChanged,
   });
   final DashboardApi? api;
   final String? problem;
-  final Future<void> Function(String) onConnect;
-  final Future<void> Function() onDisconnect;
+  final List<DashboardConnection> servers;
+  final bool searching;
+  final ValueChanged<DashboardConnection> onSelectServer;
   final int flipSeconds;
   final ValueChanged<int> onFlipChanged;
 
@@ -25,7 +27,6 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
-  final _code = TextEditingController();
   Json? _config;
   String? _message;
   bool _busy = false;
@@ -115,15 +116,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   @override
-  void dispose() {
-    _code.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
     final config = _config;
     final api = widget.api;
+    final selected = api?.connection;
+    final servers = {for (final server in widget.servers) server.key: server};
+    if (selected != null) servers.putIfAbsent(selected.key, () => selected);
     final hosts = objects(config?['hosts']);
     final vendors = (config?['vendors'] as List? ?? []).whereType<String>();
     return ListView(
@@ -135,37 +133,34 @@ class _SettingsScreenState extends State<SettingsScreen> {
           style: TextStyle(fontWeight: FontWeight.w700),
         ),
         const SizedBox(height: 10),
-        if (api != null) Text(api.connection.base.toString(), style: caption),
-        if (widget.problem != null)
-          Text(widget.problem!, style: const TextStyle(color: yellow)),
-        TextField(
-          controller: _code,
-          decoration: const InputDecoration(
-            labelText: 'Server connection code',
+        DropdownButtonFormField<String>(
+          key: ValueKey(selected?.key),
+          initialValue: selected?.key,
+          isExpanded: true,
+          decoration: const InputDecoration(labelText: 'SysMon server'),
+          hint: Text(
+            widget.searching
+                ? 'Looking for servers…'
+                : servers.isEmpty
+                ? 'No nearby servers'
+                : 'Choose a server',
           ),
-          autocorrect: false,
-          enableSuggestions: false,
-          obscureText: true,
-        ),
-        Wrap(
-          spacing: 6,
-          children: [
-            TextButton(
-              onPressed: _busy
-                  ? null
-                  : () => _perform(() async {
-                      await widget.onConnect(_code.text);
-                      _code.clear();
-                    }, success: 'Connected'),
-              child: const Text('Connect'),
-            ),
-            if (api != null)
-              TextButton(
-                onPressed: _busy ? null : () => _perform(widget.onDisconnect),
-                child: const Text('Disconnect'),
+          items: [
+            for (final server in servers.values)
+              DropdownMenuItem(
+                value: server.key,
+                child: Text(server.label, overflow: TextOverflow.ellipsis),
               ),
           ],
+          onChanged: servers.isEmpty || _busy
+              ? null
+              : (key) {
+                  final server = servers[key];
+                  if (server != null) widget.onSelectServer(server);
+                },
         ),
+        if (widget.problem != null)
+          Text(widget.problem!, style: const TextStyle(color: yellow)),
         if (_message != null)
           Text(_message!, style: const TextStyle(color: yellow)),
         const Divider(),
