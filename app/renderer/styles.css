@@ -292,3 +292,15 @@ button.link:hover { background: rgba(232,168,56,.12); }
 .usage-summary { padding: 16px 20px 24px; border-top: 1px solid var(--line); }
 .usage-table { border-collapse: collapse; margin-top: 12px; table-layout: fixed; width: 100%; font-size: 12px; }
 .usage-table td, .usage-table th { padding: 8px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; text-align: left; }
+
+@media (max-height: 850px) {
+  .bars-machines .bcol {
+    padding: 7px clamp(8px, 1vw, 16px);
+    gap: 4px;
+  }
+  .bars-machines .bcol > [data-f="badge"]:empty { display: none; }
+  .bars-machines .cpu-lbl .n { font-size: clamp(15px, 1vw + 6px, 22px); }
+  .bars-machines .bar { height: 8px; }
+  .bars-machines .md { padding-top: 5px; }
+  .bars-machines .mstat .n { font-size: clamp(16px, 1.15vw + 5px, 24px); }
+}
