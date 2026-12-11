@@ -125,7 +125,7 @@ class BoardGrid extends StatelessWidget {
                 ],
               ),
             ),
-          if (footer != null) footer!,
+          ?footer,
         ],
       );
     },
@@ -487,8 +487,9 @@ class AccountTile extends StatelessWidget {
     if (w['main'] == true) return 0;
     if (w['kind'] == 'weekly' ||
         label.contains('weekly') ||
-        label == 'seven day')
+        label == 'seven day') {
       return 1;
+    }
     if (w['kind'] == 'monthly' || label.contains('monthly')) return 2;
     return 3;
   }
@@ -646,8 +647,8 @@ class UsageTotals extends StatelessWidget {
   }
 }
 
-class GridPaper extends CustomPainter {
-  const GridPaper();
+class BoardBackground extends CustomPainter {
+  const BoardBackground();
   @override
   void paint(Canvas canvas, Size size) {
     final paint = Paint()
@@ -662,5 +663,5 @@ class GridPaper extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(GridPaper oldDelegate) => false;
+  bool shouldRepaint(BoardBackground oldDelegate) => false;
 }

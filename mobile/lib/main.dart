@@ -115,12 +115,13 @@ class _DashboardPageState extends State<DashboardPage> {
       });
       await _poll();
     } catch (_) {
-      if (mounted)
+      if (mounted) {
         setState(() {
           _loading = false;
           _view = BoardView.settings;
           _problem = 'Could not load the saved connection.';
         });
+      }
     }
   }
 
@@ -290,7 +291,7 @@ class _DashboardPageState extends State<DashboardPage> {
     return Scaffold(
       body: SafeArea(
         child: CustomPaint(
-          painter: const GridPaper(),
+          painter: const BoardBackground(),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [

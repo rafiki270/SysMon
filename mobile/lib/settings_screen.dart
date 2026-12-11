@@ -105,12 +105,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ],
       ),
     );
-    if (changed != null && mounted)
+    if (changed != null && mounted) {
       await _change({
         'action': 'update',
         'id': account['id'],
         'label': changed,
       });
+    }
   }
 
   @override
