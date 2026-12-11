@@ -59,6 +59,7 @@ class _DashboardPageState extends State<DashboardPage> {
   Timer? _clock;
   Timer? _poller;
   DashboardApi? _polling;
+  Future<void> _saveSelection = Future.value();
   nsd.Discovery? _discovery;
   List<DashboardConnection> _servers = [];
   Timer? _discoveryTimer;
@@ -165,8 +166,9 @@ class _DashboardPageState extends State<DashboardPage> {
     if (_searching) return;
     final current = _api?.connection;
     final selected = discoverSelection(current, _servers);
-    if (selected == null || selected.serialize() == current?.serialize())
+    if (selected == null || selected.serialize() == current?.serialize()) {
       return;
+    }
     _connect(selected, showBoard: current == null);
   }
 
@@ -190,17 +192,23 @@ class _DashboardPageState extends State<DashboardPage> {
     }
   }
 
-  Future<void> _remember(DashboardConnection server) async {
-    try {
-      await DashboardApi.storage.write(
-        key: DashboardApi.selectionKey,
-        value: server.serialize(),
-      );
-      await DashboardApi.storage.delete(key: DashboardApi.previousSelectionKey);
-    } catch (_) {
-      if (mounted)
-        setState(() => _problem = 'Could not save this server selection.');
-    }
+  Future<void> _remember(DashboardConnection server) {
+    _saveSelection = _saveSelection.then((_) async {
+      try {
+        await DashboardApi.storage.write(
+          key: DashboardApi.selectionKey,
+          value: server.serialize(),
+        );
+        await DashboardApi.storage.delete(
+          key: DashboardApi.previousSelectionKey,
+        );
+      } catch (_) {
+        if (mounted && _api?.connection == server) {
+          setState(() => _problem = 'Could not save this server selection.');
+        }
+      }
+    });
+    return _saveSelection;
   }
 
   void _connect(DashboardConnection server, {bool showBoard = false}) {
