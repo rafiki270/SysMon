@@ -181,6 +181,7 @@ void main() {
         'id': 'kimi',
         'vendor': 'Kimi',
         'host': 'dictator',
+        'hosts': ['dictator', 'maxis'],
         'windows': [
           {'label': 'month_code', 'used': 30},
           {'label': '5h', 'used': 0},
@@ -232,6 +233,7 @@ void main() {
     expect(inside('gemini', find.byType(Gauge)), findsOneWidget);
     expect(inside('kimi', find.byType(Gauge)), findsNWidgets(3));
     expect(inside('kimi', find.text('Monthly')), findsOneWidget);
+    expect(inside('kimi', find.text('Mac · dictator · Maxis')), findsOneWidget);
     expect(inside('kimi', find.text('5h')), findsOneWidget);
     expect(inside('kimi', find.text('Monthly coding')), findsOneWidget);
     expect(inside('kimi', find.text('70%')), findsOneWidget);

@@ -32,6 +32,14 @@ connection that peer is the Connector.
 For an independently managed service, use your OS service manager to run
 `node app/server.cjs` with the same environment.
 
+SysMon groups Kimi readings when the Kimi profile identifies the same account.
+The card lists each computer that shares the subscription. For an additional
+computer or T3 source that cannot report its own profile, the server owner can
+link it in `accounts.json` under `kimiLinks`. Each entry contains the private
+profile fingerprint (`identity`), optional machine IDs (`hosts`) and optional
+T3 source account IDs (`sources`). A link takes effect after SysMon verifies the
+profile on the host reading it. Emails and fingerprints stay out of the dashboard.
+
 ## Architecture
 
 - `app/server.cjs` owns polling, account configuration, and the dashboard and MCP endpoints.

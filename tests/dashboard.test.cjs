@@ -36,6 +36,43 @@ test('dashboard authenticates reads and mutations, persists account changes, and
   assert.equal((await request(active, 'snapshot')).service.collecting, false);
 });
 
+test('Kimi joins verified and linked readings, keeps distinct identities and hides the fingerprint', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sysmon-kimi-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const identity = 'a'.repeat(64);
+  const other = 'b'.repeat(64);
+  const sourceId = 't3-source-coding-kimi-code';
+  const file = path.join(dir, 'accounts.json');
+  fs.writeFileSync(file, JSON.stringify({ kimiLinks: [
+    { identity, hosts: ['maxis', 'missing'], sources: [sourceId] },
+  ] }));
+  const monitor = new Monitor({ accountConfig: new AccountConfig(file, hosts) });
+  const windows = [{ label: 'Monthly', used: 9, resetAt: 1766000000000 }];
+  const account = { vendor: 'Kimi', status: 'live', windows, sampledAt: 100 };
+  const mac = { ...account, id: 'dictator-Kimi', host: 'dictator', identity };
+  monitor.manualRows.set(mac.id, mac);
+  monitor.imported = [{ ...account, id: sourceId, host: 'dictator', source: 'Coding plans' }];
+  monitor.changeAccounts({ action: 'service', t3Enabled: true });
+  assert.deepEqual(new AccountConfig(file, hosts).kimiLinks.get(identity).hosts, ['maxis']);
+  const service = await startDashboard({ monitor, token: 'test-dashboard-key', port: 0 });
+  t.after(() => service.stop());
+  const list = async () => (await request(service.local, 'snapshot')).accounts.filter(a => a.vendor === 'Kimi');
+  const [shared] = await list();
+  assert.deepEqual(shared.hosts, ['dictator', 'maxis']);
+  assert.deepEqual(shared.windows, windows);
+  assert.equal((await list()).length, 1);
+  assert.equal(JSON.stringify(shared).includes(identity), false);
+  const maxis = { ...account, id: 'maxis-Kimi', host: 'maxis', sampledAt: 200 };
+  monitor.manualRows.set(maxis.id, { ...maxis, identity: other });
+  monitor.rebuildAccounts();
+  assert.deepEqual((await list()).map(row => row.hosts ?? [row.host]), [['dictator'], ['maxis']]);
+  monitor.manualRows.set(maxis.id, { ...maxis, identity, windows: [{ ...windows[0], used: 10 }] });
+  monitor.rebuildAccounts();
+  const reconciled = await list();
+  assert.equal(reconciled.length, 1);
+  assert.equal(reconciled[0].windows[0].used, 10);
+});
+
 test('T3 imports separate instances and source accounts and only emits dashboard usage fields', () => {
   const limits = {
     checkedAt: '2026-12-11T12:00:00.000Z',

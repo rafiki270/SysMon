@@ -103,7 +103,57 @@ function daemonAccounts(host, vendors, timeoutMs = 35000) {
 function reconcileAccount(old, reading) {
   const sampledAt = reading.sampledAt || old?.sampledAt || null;
   if (reading.status === 'live') return { ...reading, sampledAt, lastSuccessAt: sampledAt };
-  return { ...reading, sampledAt, lastSuccessAt: old?.lastSuccessAt || null, windows: old?.windows?.length ? old.windows : reading.windows || [], status: old?.windows?.length ? 'stale' : reading.status };
+  const keepWindows = old?.windows?.length && (!reading.identity || reading.identity === old.identity);
+  return {
+    ...reading, sampledAt,
+    lastSuccessAt: keepWindows ? old.lastSuccessAt : null,
+    identity: reading.identity || (keepWindows ? old.identity : undefined),
+    windows: keepWindows ? old.windows : reading.windows || [],
+    status: keepWindows ? 'stale' : reading.status,
+  };
+}
+
+function groupKimiAccounts(accounts, links) {
+  const identitiesByHost = new Map();
+  const groups = new Map();
+  const rows = [];
+  for (const { identity, ...row } of accounts) {
+    if (row.vendor !== 'Kimi' || !identity) continue;
+    if (!identitiesByHost.has(row.host)) identitiesByHost.set(row.host, new Set());
+    identitiesByHost.get(row.host).add(identity);
+  }
+  for (const { identity, ...row } of accounts) {
+    if (row.vendor !== 'Kimi') {
+      rows.push({ row });
+      continue;
+    }
+    // Only allow an explicitly linked source to join a profile verified on its own host.
+    const local = identitiesByHost.get(row.host) || [];
+    const key = identity || [...local].find(id => links.get(id)?.sources.includes(row.id));
+    if (!key) {
+      rows.push({ row });
+      continue;
+    }
+    let group = groups.get(key);
+    if (!group) {
+      group = { row, hosts: new Set([row.host]) };
+      groups.set(key, group);
+      rows.push(group);
+    }
+    group.hosts.add(row.host);
+    for (const host of links.get(key)?.hosts ?? []) {
+      const observed = identitiesByHost.get(host);
+      if (!observed || observed.has(key)) group.hosts.add(host);
+    }
+    const current = group.row;
+    if (
+      row.windows.length &&
+      (!current.windows.length ||
+        (row.status === current.status && (row.sampledAt ?? 0) > (current.sampledAt ?? 0)) ||
+        (row.status === 'live' && current.status !== 'live'))
+    ) group.row = { ...row, id: current.id, label: current.label, host: current.host };
+  }
+  return rows.map(({ row, hosts }) => hosts?.size > 1 ? { ...row, hosts: [...hosts] } : row);
 }
 
 class Monitor extends EventEmitter {
@@ -200,7 +250,7 @@ class Monitor extends EventEmitter {
         });
       }
     }
-    this.state.accounts = [...imported, ...manual.values()].map(a =>
+    this.state.accounts = groupKimiAccounts([...imported, ...manual.values()], this.accountConfig.kimiLinks).map(a =>
       !this.config.collecting && a.status === 'live' ? { ...a, status: 'stale' } : a);
   }
   scheduleT3(delay = 30000) {

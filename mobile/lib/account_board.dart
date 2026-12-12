@@ -151,6 +151,10 @@ class AccountBoard extends StatelessWidget {
 
     String location(Json account) {
       final id = account['host'] as String? ?? '';
+      final linkedHosts = (account['hosts'] as List? ?? []).whereType<String>();
+      if (linkedHosts.length > 1) {
+        return linkedHosts.map((host) => hosts[host] ?? host).join(' · ');
+      }
       final source = account['source'];
       final repeated = counts[(_displayName(account), id)]! > 1;
       return [

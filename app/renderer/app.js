@@ -259,7 +259,11 @@
     title.append(el('span', 'vendor', vendorDisplay(a)));
     title.append(mark(el('span', 'plan', ''), 'plan'));
     const meta = el('div', 'top-right');
-    meta.append(el('span', 'who', a.host));
+    const linked = Array.isArray(a.hosts) && a.hosts.length > 1;
+    const hostNames = linked
+      ? a.hosts.map(id => state.machines.find(m => m.id === id)?.name || id)
+      : [a.host];
+    meta.append(el('span', 'who', hostNames.join(' · ')));
     const badge = el('span'); badge.dataset.f = 'badge';
     meta.append(badge);
     top.append(title, meta);
@@ -839,7 +843,7 @@
     bindHoverTracking();
     [settings, state] = await Promise.all([window.sysmon.settings(), window.sysmon.snapshot()]);
     window.sysmon.onUpdate(s => {
-      const signature = v => layout === 'accounts' ? JSON.stringify([v.accounts.map(a => [a.id, a.label]), !!v.usage])
+      const signature = v => layout === 'accounts' ? JSON.stringify([v.accounts.map(a => [a.id, a.label, a.host, a.hosts]), !!v.usage])
         : JSON.stringify(v.machines.map(m => [m.id, m.os, m.distro]));
       const rebuild = layout !== 'settings' && signature(state) !== signature(s);
       state = s;

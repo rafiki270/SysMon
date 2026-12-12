@@ -2,6 +2,7 @@
 const os = require('node:os');
 const fs = require('node:fs');
 const path = require('node:path');
+const { createHash } = require('node:crypto');
 const { execFile, spawn } = require('node:child_process');
 const { promisify } = require('node:util');
 const exec = promisify(execFile);
@@ -507,8 +508,19 @@ async function kimi(deps = {}) {
   }
   if (!token && expired) return auth('Kimi', 'Open Kimi CLI to renew sign-in');
   if (!token) throw Object.assign(new Error('missing'), { code: 'ENOENT' });
-  const r = await fetcher('https://api.kimi.com/coding/v1/usages', token); const windows = kimiWindows(r);
-  return { vendor: 'Kimi', status: windows.length ? 'live' : 'unavailable', windows, sampledAt: Date.now() };
+  const base = 'https://api.kimi.com/coding/v1';
+  const [quota, profile] = await Promise.all([
+    fetcher(base + '/usages', token),
+    fetcher(base + '/me', token).catch(() => null),
+  ]);
+  const windows = kimiWindows(quota);
+  const user = profile?.data ?? profile;
+  const email = typeof user?.email === 'string' ? user.email.trim().toLowerCase() : '';
+  const id = user?.global_id || user?.user_id;
+  const identity = email && typeof id === 'string' && id
+    ? createHash('sha256').update(JSON.stringify(['kimi', id, email])).digest('hex')
+    : undefined;
+  return { vendor: 'Kimi', status: windows.length ? 'live' : 'unavailable', windows, sampledAt: Date.now(), identity };
 }
 
 /* ---------- GLM / Z.ai (T3 claude-glm provider -> api.z.ai/api/monitor/usage/quota/limit) ---------- */

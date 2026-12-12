@@ -66,7 +66,7 @@ function createMcpServer(monitor) {
   }, async ({ id, host, vendor } = {}) => {
     let accounts = snapshot(monitor).accounts;
     if (id) accounts = accounts.filter((a) => a.id === id);
-    if (host) accounts = accounts.filter((a) => a.host === host);
+    if (host) accounts = accounts.filter((a) => a.host === host || a.hosts?.includes(host));
     if (vendor) accounts = accounts.filter((a) => a.vendor.toLowerCase() === vendor.toLowerCase());
     return toolResult(accounts);
   });

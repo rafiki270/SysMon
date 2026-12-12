@@ -18,6 +18,7 @@ class AccountConfig {
     this.file = file;
     this.hosts = hosts;
     this.config = defaultConfig();
+    this.kimiLinks = new Map();
     if (!file) return;
     try {
       const data = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -30,6 +31,13 @@ class AccountConfig {
       }
       this.config.t3Enabled = data.t3Enabled !== false;
       this.config.collecting = data.collecting !== false;
+      for (const link of Array.isArray(data.kimiLinks) ? data.kimiLinks : []) {
+        if (!link || typeof link.identity !== 'string' || !/^[a-f0-9]{64}$/.test(link.identity)) continue;
+        this.kimiLinks.set(link.identity, {
+          hosts: Array.isArray(link.hosts) ? link.hosts.filter(id => this.hosts.some(host => host.id === id)) : [],
+          sources: Array.isArray(link.sources) ? link.sources.filter(id => typeof id === 'string' && id.startsWith('t3-source-')) : [],
+        });
+      }
     } catch (e) {
       if (e.code !== 'ENOENT') throw new Error('Could not read SysMon account configuration');
     }
@@ -82,7 +90,10 @@ class AccountConfig {
       default:
         throw new Error('Unknown configuration change');
     }
-    if (this.file) saveSettings(path.resolve(this.file), next);
+    if (this.file) {
+      const kimiLinks = [...this.kimiLinks].map(([identity, link]) => ({ identity, ...link }));
+      saveSettings(path.resolve(this.file), kimiLinks.length ? { ...next, kimiLinks } : next);
+    }
     this.config = next;
   }
 }
