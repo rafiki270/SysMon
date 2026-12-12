@@ -2,6 +2,7 @@
 const os = require('node:os');
 const fs = require('node:fs');
 const path = require('node:path');
+const { createHash } = require('node:crypto');
 const { execFile, spawn } = require('node:child_process');
 const { promisify } = require('node:util');
 const exec = promisify(execFile);
@@ -40,6 +41,17 @@ function sysfsBusy() {
   for (const d of drmCards()) { try { const v = Number(fs.readFileSync(`/sys/class/drm/${d}/device/gpu_busy_percent`, 'utf8')); if (Number.isFinite(v)) return pctOrNull(v); } catch {} }
   return null;
 }
+// Project just the OS identifier. ID_LIKE also includes Ubuntu derivatives.
+function linuxDistro(read = fs.readFileSync) {
+  for (const file of ['/etc/os-release', '/usr/lib/os-release']) {
+    try {
+      const id = read(file, 'utf8').match(/^ID=["']?([a-z0-9._-]+)["']?\s*$/m)?.[1];
+      if (id) return id;
+    } catch {}
+  }
+  return undefined;
+}
+
 async function machine() {
   const linux = os.platform() === 'linux';
   const a = cpuSnapshot(), ga = linux ? rc6Snapshot() : null; const nv = nvidia(); await delay(1000); const b = cpuSnapshot(), gb = linux ? rc6Snapshot() : null;
@@ -65,7 +77,7 @@ async function machine() {
   }
   // A discrete NVIDIA card is the GPU that matters, and the only one reporting VRAM.
   const n = await nv; if (n) gpu = n.gpu;
-  return { hostname: os.hostname(), os: os.platform() === 'win32' ? 'WINDOWS' : os.platform() === 'darwin' ? 'MAC' : 'LINUX', cores: os.cpus().length, cpu, gpu, vram: n ? n.vram : null, vramUsed: n ? n.vramUsed : null, vramTotal: n ? n.vramTotal : null, mem: 100 * memUsed / memTotal, memUsed: memUsed / 1e9, memTotal: memTotal / 1e9, disk: diskTotal ? 100 * (diskTotal - diskFree) / diskTotal : null, diskFree: diskFree == null ? null : diskFree / 1e9, uptime: os.uptime(), load: os.platform() === 'win32' ? null : os.loadavg()[0], topProc, topPct, sampledAt: Date.now() };
+  return { hostname: os.hostname(), distro: linux ? linuxDistro() : undefined, os: os.platform() === 'win32' ? 'WINDOWS' : os.platform() === 'darwin' ? 'MAC' : 'LINUX', cores: os.cpus().length, cpu, gpu, vram: n ? n.vram : null, vramUsed: n ? n.vramUsed : null, vramTotal: n ? n.vramTotal : null, mem: 100 * memUsed / memTotal, memUsed: memUsed / 1e9, memTotal: memTotal / 1e9, disk: diskTotal ? 100 * (diskTotal - diskFree) / diskTotal : null, diskFree: diskFree == null ? null : diskFree / 1e9, uptime: os.uptime(), load: os.platform() === 'win32' ? null : os.loadavg()[0], topProc, topPct, sampledAt: Date.now() };
 }
 
 async function fetchJson(url, token, headers = {}) {
@@ -496,8 +508,19 @@ async function kimi(deps = {}) {
   }
   if (!token && expired) return auth('Kimi', 'Open Kimi CLI to renew sign-in');
   if (!token) throw Object.assign(new Error('missing'), { code: 'ENOENT' });
-  const r = await fetcher('https://api.kimi.com/coding/v1/usages', token); const windows = kimiWindows(r);
-  return { vendor: 'Kimi', status: windows.length ? 'live' : 'unavailable', windows, sampledAt: Date.now() };
+  const base = 'https://api.kimi.com/coding/v1';
+  const [quota, profile] = await Promise.all([
+    fetcher(base + '/usages', token),
+    fetcher(base + '/me', token).catch(() => null),
+  ]);
+  const windows = kimiWindows(quota);
+  const user = profile?.data ?? profile;
+  const email = typeof user?.email === 'string' ? user.email.trim().toLowerCase() : '';
+  const id = user?.global_id || user?.user_id;
+  const identity = email && typeof id === 'string' && id
+    ? createHash('sha256').update(JSON.stringify(['kimi', id, email])).digest('hex')
+    : undefined;
+  return { vendor: 'Kimi', status: windows.length ? 'live' : 'unavailable', windows, sampledAt: Date.now(), identity };
 }
 
 /* ---------- GLM / Z.ai (T3 claude-glm provider -> api.z.ai/api/monitor/usage/quota/limit) ---------- */
@@ -654,7 +677,7 @@ async function run(mode) {
 }
 
 module.exports = {
-  machine, accounts, run,
+  machine, accounts, run, linuxDistro,
   parseNvidia, parseIoreg, rc6Busy,
   kimiWindows, codexWindows, claudeUsageWindows, grokWindows, antigravitySummaryWindows, antigravityModelWindows, glmWindows, museWindows, decodeGoKeyring,
   codex, claude, claudeCli, claudeOauth, grok, antigravity, kimi, glm, muse,

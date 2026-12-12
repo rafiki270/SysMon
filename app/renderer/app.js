@@ -66,6 +66,9 @@
     return img;
   }
   function computerIcon(m) {
+    if (m.os === 'UBUNTU' || (m.os === 'LINUX' && m.distro === 'ubuntu')) {
+      return icon('ubuntu', 'Ubuntu', 'computer-icon');
+    }
     return icon({ WINDOWS: 'windows', MAC: 'apple', LINUX: 'linux' }[m.os] || 'computer', m.os, 'computer-icon');
   }
   // Every machine is named beside its OS icon so multiple Macs / Linux / Windows hosts are unmistakable.
@@ -84,7 +87,7 @@
     return icon(name, a.vendor, 'provider-icon');
   }
   function vendorDisplay(a) {
-    return VENDOR_LABELS[a.vendor] || a.vendor;
+    return a.label || VENDOR_LABELS[a.vendor] || a.vendor;
   }
 
   /* ---------- skeleton builders ---------- */
@@ -256,7 +259,11 @@
     title.append(el('span', 'vendor', vendorDisplay(a)));
     title.append(mark(el('span', 'plan', ''), 'plan'));
     const meta = el('div', 'top-right');
-    meta.append(el('span', 'who', a.host));
+    const linked = Array.isArray(a.hosts) && a.hosts.length > 1;
+    const hostNames = linked
+      ? a.hosts.map(id => state.machines.find(m => m.id === id)?.name || id)
+      : [a.host];
+    meta.append(el('span', 'who', hostNames.join(' · ')));
     const badge = el('span'); badge.dataset.f = 'badge';
     meta.append(badge);
     top.append(title, meta);
@@ -292,37 +299,178 @@
 
   /* ---------- layout assembly ---------- */
 
+  function machineGrid(className, columns, render) {
+    const section = el('section', className);
+    const rows = Math.max(1, Math.ceil(state.machines.length / columns));
+    section.style.setProperty('--machine-rows', rows);
+    state.machines.forEach((machine, index) => {
+      const card = render(machine);
+      card.classList.toggle('last-row', index >= (rows - 1) * columns);
+      section.append(card);
+    });
+    board.append(section);
+  }
+
   function buildRadial() {
     board.className = 'lay-radial';
     board.append(header());
-    const machines = el('section', 'radial-machines');
-    for (const m of state.machines) machines.append(machineRowRadial(m));
-    board.append(machines);
+    machineGrid('radial-machines', 2, machineRowRadial);
   }
 
   function buildBars() {
     board.className = 'lay-bars';
     board.append(header());
-    const machines = el('section', 'bars-machines');
-    for (const m of state.machines) machines.append(machineColBars(m));
-    board.append(machines);
+    machineGrid('bars-machines', 4, machineColBars);
   }
 
   function buildNumerals() {
     board.className = 'lay-numerals';
     board.append(header());
-    const machines = el('section', 'num-machines');
-    for (const m of state.machines) machines.append(machineRowNumerals(m));
-    board.append(machines);
+    machineGrid('num-machines', 2, machineRowNumerals);
   }
 
   function buildAccounts() {
     board.className = 'lay-accounts';
     board.append(header());
     const grid = el('section', 'accounts-grid');
-    const ordered = [...state.accounts].sort((x, y) => (ACCOUNT_ORDER[x.id] ?? 99) - (ACCOUNT_ORDER[y.id] ?? 99));
+    const ordered = [...state.accounts].sort((x, y) =>
+      Number(x.status === 'auth') - Number(y.status === 'auth') ||
+      (ACCOUNT_ORDER[x.id] ?? 99) - (ACCOUNT_ORDER[y.id] ?? 99));
     for (const a of ordered) grid.append(accountCardFull(a));
     board.append(grid);
+    if (state.usage) {
+      const usage = el('section', 'usage-summary');
+      usage.dataset.f = 'usage';
+      board.append(usage);
+      showUsage(usage);
+    }
+  }
+
+  function showUsage(node) {
+    const usage = state.usage;
+    if (!usage) return;
+    const key = JSON.stringify(usage);
+    if (node.usageKey === key) return;
+    node.usageKey = key;
+    node.replaceChildren(el('h2', 'scard-title', 'T3 CODE TOKEN USAGE'));
+    if (usage.sinceDay) node.append(el('div', 'scard-desc', [usage.sinceDay + ' – ' + usage.untilDay, usage.status, usage.accessRequired ? usage.accessRequired + ' usage access requests' : null].filter(Boolean).join(' · ')));
+    else node.append(el('div', 'scard-desc', 'Usage totals unavailable'));
+    if (!usage.models.length) return;
+    const table = el('table', 'usage-table');
+    const header = el('tr');
+    for (const text of ['Provider', 'Model', 'Input tokens', 'Output tokens', 'Priced cost']) header.append(el('th', null, text));
+    table.append(header);
+    for (const item of usage.models) {
+      const row = el('tr');
+      const cost = item.records === item.unpricedRecords ? '—' : '$' + item.costUsd.toFixed(2) + (item.unpricedRecords ? ' partial' : '');
+      for (const text of [item.provider, item.model, item.inputTokens.toLocaleString(), item.outputTokens.toLocaleString(), cost]) row.append(el('td', null, text));
+      table.append(row);
+    }
+    node.append(table);
+  }
+
+  function serverSettingsCard() {
+    const card = mark(el('div', 'scard server-settings'), 'serverSettings');
+    card.append(el('div', 'scard-title', 'SYSMON SERVER'));
+    const message = el('div', 'scard-desc');
+    message.setAttribute('role', 'status');
+    const picker = el('select', 'sinput server-picker');
+    picker.setAttribute('aria-label', 'SysMon server');
+    const management = el('div', 'accounts-management');
+    let connectionKey, listKey;
+    const perform = async operation => {
+      try {
+        await operation();
+        await load();
+      } catch (error) { message.textContent = error.message.replace(/^Error invoking remote method .*?: Error: /, ''); }
+    };
+    picker.onchange = () => perform(() => window.sysmon.selectDashboard(picker.value));
+    async function updatePicker() {
+      const info = await window.sysmon.dashboardInfo();
+      if (!board.contains(card)) return null;
+      const key = JSON.stringify([info.selected, info.services]);
+      if (key !== listKey) {
+        listKey = key;
+        const placeholder = el('option', null, 'Choose a server');
+        placeholder.value = '';
+        placeholder.disabled = true;
+        picker.replaceChildren(placeholder);
+        for (const server of info.services) {
+          const suffix = server.url ? ' · ' + new URL(server.url).host : '';
+          const option = el('option', null, server.name + suffix + (server.discovered === false ? ' · saved' : ''));
+          option.value = server.key;
+          picker.append(option);
+        }
+        picker.value = info.selected || '';
+      }
+      picker.disabled = info.services.length === 0;
+      const selected = info.services.find(server => server.key === info.selected);
+      message.textContent = selected
+        ? (info.connected ? 'Connected' : 'Reconnecting to saved server')
+        : info.searching ? 'Looking for SysMon servers…' : info.services.length ? 'Select a server to connect' : 'No SysMon servers found';
+      return info;
+    }
+    async function load(current) {
+      const info = current || await updatePicker();
+      if (!info?.connected) { management.replaceChildren(); return; }
+      const config = await window.sysmon.accountConfig();
+      if (!board.contains(card)) return;
+      management.replaceChildren();
+      const toggles = el('div', 'custom-controls');
+      for (const [field, label] of [['collecting', 'Account polling'], ['t3Enabled', 'Import T3 Code accounts and usage']]) {
+        const wrap = el('label');
+        const check = el('input'); check.type = 'checkbox'; check.checked = config[field];
+        check.onchange = () => perform(() => window.sysmon.changeAccount({ action: 'service', [field]: check.checked }));
+        wrap.append(check, document.createTextNode(' ' + label)); toggles.append(wrap);
+      }
+      const refresh = el('button', 'sbtn', 'Refresh readings');
+      refresh.onclick = () => perform(() => window.sysmon.refreshAccounts());
+      toggles.append(refresh); management.append(toggles);
+      management.append(el('div', 'scard-desc', 'T3 Code · ' + (config.t3Enabled ? config.t3Status : 'disabled')));
+      const rows = el('div', 'managed-accounts-list');
+      for (const account of [...config.discovered, ...config.manual]) {
+        const row = el('div', 'managed-account');
+        const enabled = el('input'); enabled.type = 'checkbox'; enabled.checked = account.enabled;
+        enabled.setAttribute('aria-label', 'Show ' + vendorDisplay(account) + ' on ' + account.host);
+        enabled.onchange = () => perform(() => window.sysmon.changeAccount({ action: 'update', id: account.id, enabled: enabled.checked }));
+        const label = el('input', 'sinput account-label'); label.value = account.label || '';
+        label.placeholder = vendorDisplay(account);
+        label.setAttribute('aria-label', 'Label for ' + account.vendor + ' on ' + account.host);
+        label.onchange = () => perform(() => window.sysmon.changeAccount({ action: 'update', id: account.id, label: label.value }));
+        row.append(enabled, label, el('span', 'scard-desc', account.host + ' · ' + (account.source || account.vendor)));
+        if (!account.source) {
+          const remove = el('button', 'sbtn', 'Remove');
+          remove.onclick = () => perform(() => window.sysmon.changeAccount({ action: 'remove', id: account.id }));
+          row.append(remove);
+        }
+        rows.append(row);
+      }
+      management.append(rows);
+      const form = el('div', 'custom-controls');
+      const select = (label, values) => {
+        const control = el('select', 'sinput');
+        control.setAttribute('aria-label', label);
+        for (const [id, name] of values) { const opt = el('option', null, name); opt.value = id; control.append(opt); }
+        return control;
+      };
+      const host = select('Host', config.hosts.map(h => [h.id, h.name]));
+      const provider = select('Provider', config.vendors.map(v => [v, v]));
+      const add = el('button', 'sbtn', 'Add account');
+      add.onclick = () => perform(() => window.sysmon.changeAccount({ action: 'add', host: host.value, vendor: provider.value }));
+      form.append(host, provider, add);
+      management.append(form);
+    }
+    card.append(picker, message, management);
+    card.syncServers = async () => {
+      const info = await updatePicker();
+      if (!info) return;
+      const next = JSON.stringify([info.selected, info.connected]);
+      if (next === connectionKey) return;
+      connectionKey = next;
+      await load(info);
+    };
+    queueMicrotask(() => card.syncServers().catch(error => { message.textContent = error.message; }));
+    return card;
   }
 
   function flipSummaryText() {
@@ -443,7 +591,7 @@
     backRow.append(backBtn);
     prefCard.append(backRow);
 
-    grid.append(flipCard, prefCard);
+    grid.append(flipCard, prefCard, serverSettingsCard());
     board.append(grid);
     syncSettingsScreen();
   }
@@ -507,7 +655,12 @@
     setText(row, 'vramPct', hasVram ? `VRAM ${F.pct(m.vram)}%` : '');
     setColor(row, 'vramPct', hasVram ? F.colorFor(m.vram) : '');
     setText(row, 'vramGB', hasVram ? `${F.fmtGB(m.vramUsed)} / ${F.fmtGB(m.vramTotal)} GB` : '');
-    setText(row, 'cores', m.cores ? `${m.cores} cores${m.load != null ? ` · load ${Number(m.load).toFixed(1)}` : ''}` : '');
+    const cores = f(row, 'cores');
+    if (cores) {
+      const load = m.load != null ? ` · load ${Number(m.load).toFixed(1)}` : '';
+      if (m.cores) cores.replaceChildren(el('strong', 'core-count', m.cores), ' cores' + load);
+      else cores.replaceChildren();
+    }
     const bar = f(row, 'cpuBar');
     if (bar) { bar.style.width = `${F.clamp(cpu ?? 0)}%`; bar.style.background = F.colorFor(cpu); }
     const mem = F.pct(m.mem), disk = F.pct(m.disk);
@@ -610,7 +763,7 @@
     if (msg) {
       msg.textContent = '';
       if (a.status === 'auth' || a.status === 'unavailable' || a.status === 'stale') msg.textContent = a.message || '';
-      if (a.vendor === 'Claude' && (a.status === 'auth' || a.status === 'stale')) {
+      if (a.vendor === 'Claude' && !a.id.startsWith('t3-') && (a.status === 'auth' || a.status === 'stale')) {
         msg.append(claudeSigninButton(a, msg));
       }
     }
@@ -625,9 +778,11 @@
     const bs = F.boardStatus(state.machines);
     const dot = f(board, 'dot');
     if (dot) dot.className = `dot ${bs}`;
-    setText(board, 'dotLabel', bs);
+    setText(board, 'dotLabel', state.connectionError || bs);
     for (const m of state.machines) patchMachine(m);
     for (const a of state.accounts) patchAccount(a);
+    const usage = f(board, 'usage');
+    if (usage) showUsage(usage);
   }
 
   function tick() {
@@ -689,7 +844,15 @@
   async function boot() {
     bindHoverTracking();
     [settings, state] = await Promise.all([window.sysmon.settings(), window.sysmon.snapshot()]);
-    window.sysmon.onUpdate((s) => { state = s; patch(); });
+    window.sysmon.onUpdate(s => {
+      const signature = v => layout === 'accounts' ? JSON.stringify([v.accounts.map(a => [a.id, a.label, a.host, a.hosts, a.status === 'auth']), !!v.usage])
+        : JSON.stringify(v.machines.map(m => [m.id, m.os, m.distro]));
+      const rebuild = layout !== 'settings' && signature(state) !== signature(s);
+      state = s;
+      if (rebuild) applyLayout(layout);
+      else patch();
+      f(board, 'serverSettings')?.syncServers().catch(() => {});
+    });
     lastFlipAt = Date.now();
     applyLayout(settings.layout);
     setInterval(tick, 1000);

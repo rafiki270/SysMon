@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const { Monitor, reconcileAccount, hosts } = require('../app/monitor.cjs');
 
-test('eight machines and nine deduplicated AI accounts; no git/CI state', () => {
+test('ten machines and nine deduplicated AI accounts; no git/CI state', () => {
   const m = new Monitor();
   const ids = m.state.accounts.map((a) => a.id);
   assert.deepStrictEqual(ids.sort(), [
@@ -17,9 +17,18 @@ test('eight machines and nine deduplicated AI accounts; no git/CI state', () => 
     'minis-Claude',
     'minis-Codex',
   ]);
-  assert.ok(!m.state.accounts.some((a) => ['umac', 'maxis', 'liberator', 'rog', 'build1', 'staging'].includes(a.host)));
-  assert.deepStrictEqual(m.state.machines.map((x) => x.id), ['minis', 'dictator', 'umac', 'maxis', 'liberator', 'rog', 'build1', 'staging']);
+  assert.ok(!m.state.accounts.some((a) => ['umac', 'maxis', 'liberator', 'rog', 'build1', 'staging', 'server1', 'server2'].includes(a.host)));
+  assert.deepStrictEqual(m.state.machines.map((x) => x.id), ['minis', 'dictator', 'umac', 'maxis', 'liberator', 'rog', 'build1', 'staging', 'server1', 'server2']);
   assert.strictEqual(m.state.ci, undefined);
+});
+
+test('a reported distro overrides the configured value for older daemons', () => {
+  const monitor = new Monitor();
+  const host = hosts.find(h => h.id === 'umac');
+  monitor.applyMetrics(host, { os: 'LINUX' });
+  assert.strictEqual(monitor.machine(host.id).distro, 'ubuntu');
+  monitor.applyMetrics(host, { os: 'LINUX', distro: 'debian' });
+  assert.strictEqual(monitor.machine(host.id).distro, 'debian');
 });
 
 test('applyMetrics stores real values and daemon history; never fabricates', () => {
@@ -81,6 +90,10 @@ test('reconcileAccount without history stays explicit unavailable/auth', () => {
   assert.strictEqual(r.status, 'auth');
   const u = reconcileAccount(null, { vendor: 'Muse', status: 'unavailable', message: 'No active subscription', windows: [] });
   assert.strictEqual(u.status, 'unavailable');
+  const windows = [{ label: 'Weekly', used: 28 }];
+  const signedOut = reconcileAccount({ status: 'live', windows }, { status: 'auth', windows: [] });
+  assert.strictEqual(signedOut.status, 'auth');
+  assert.deepStrictEqual(signedOut.windows, windows);
 });
 
 test('watchdog marks silent live machines stale', () => {

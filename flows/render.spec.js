@@ -14,7 +14,7 @@ const RESOLUTIONS = [
 const MACHINE_LAYOUTS = ['radial', 'bars', 'numerals'];
 
 async function expectMachineScreen(page) {
-  await expect(page.locator('[data-m]')).toHaveCount(8);
+  await expect(page.locator('[data-m]')).toHaveCount(10);
   await expect(page.locator('[data-a]')).toHaveCount(0);
   await expect(page.locator('.ci')).toHaveCount(0);
   for (const [id, label, iconName] of [
@@ -23,9 +23,11 @@ async function expectMachineScreen(page) {
     ['rog', 'ROG ALLY', 'windows'],
     ['dictator', 'DICTATOR', 'apple'],
     ['liberator', 'LIBERATOR', 'apple'],
-    ['umac', 'UMAC', 'linux'],
-    ['build1', 'BUILD1', 'linux'],
-    ['staging', 'STAGING', 'linux'],
+    ['umac', 'UMAC', 'ubuntu'],
+    ['build1', 'BUILD1', 'ubuntu'],
+    ['staging', 'STAGING', 'ubuntu'],
+    ['server1', 'SERVER1', 'ubuntu'],
+    ['server2', 'SERVER2', 'ubuntu'],
   ]) {
     await expect(page.locator(`[data-m="${id}"] .os`).first()).toHaveText(label);
     await expect(page.locator(`[data-m="${id}"] .computer-icon`).first()).toHaveAttribute('data-icon', iconName);
@@ -47,6 +49,7 @@ async function expectAccountsScreen(page) {
   await expect(page.locator('[data-a="dictator-Kimi"] .vendor')).toContainText('Kimi Code');
   await expect(page.locator('[data-a="dictator-GLM"] .vendor')).toContainText('Claude (GLM)');
   await expect(page.locator('[data-a="dictator-Muse"] .vendor')).toContainText('Muse Code');
+  await expect(page.locator('[data-a]').last()).toHaveAttribute('data-a', 'minis-Claude');
 }
 
 async function expectGpu(page, layout) {

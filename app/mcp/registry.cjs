@@ -47,7 +47,7 @@ function createMcpServer(monitor) {
   server.registerTool('get_machines', {
     title: 'Machine telemetry',
     description: 'Per-machine telemetry: status (live/stale/offline/connecting), cpu/gpu/mem/disk raw percentages, VRAM where reported, memory/disk GB, uptime, top process, 60s CPU history, sampled/last-success times, source. Optionally filter by machine id.',
-    inputSchema: { id: z.string().optional().describe('Machine id, e.g. "minis", "dictator", "umac", "maxis", "liberator", "rog", "build1", "staging". Omit for all machines.') },
+    inputSchema: { id: z.string().optional().describe('Machine id, e.g. "minis", "dictator", "umac", "maxis", "liberator", "rog", "build1", "staging", "server1", "server2". Omit for all machines.') },
     annotations: READ_ONLY,
   }, async ({ id } = {}) => {
     const machines = snapshot(monitor).machines;
@@ -66,7 +66,7 @@ function createMcpServer(monitor) {
   }, async ({ id, host, vendor } = {}) => {
     let accounts = snapshot(monitor).accounts;
     if (id) accounts = accounts.filter((a) => a.id === id);
-    if (host) accounts = accounts.filter((a) => a.host === host);
+    if (host) accounts = accounts.filter((a) => a.host === host || a.hosts?.includes(host));
     if (vendor) accounts = accounts.filter((a) => a.vendor.toLowerCase() === vendor.toLowerCase());
     return toolResult(accounts);
   });

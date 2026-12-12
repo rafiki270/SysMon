@@ -63,6 +63,7 @@ body {
 .m-id .os, .bcol .os { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .m-id .os span, .bcol .os span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .computer-icon { width: 22px; height: 22px; }
+.core-count { color: var(--ink); font-size: 1.25em; font-weight: 700; line-height: 1; }
 .provider-icon { width: clamp(20px, 1.6vw, 28px); height: clamp(20px, 1.6vw, 28px); }
 .gauge-logo { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
 .gauge-logo .provider-icon { width: clamp(26px, 2.4vw, 38px); height: clamp(26px, 2.4vw, 38px); }
@@ -71,11 +72,12 @@ button.link:hover { background: rgba(232,168,56,.12); }
 .msg button.link { margin-left: 8px; }
 .msg { color: var(--dim); font-size: clamp(9px, .55vw + 5px, 12px); }
 
-/* ---------- layout 1a: radial rows (2 columns x 4 rows, machines only) ---------- */
+/* ---------- layout 1a: radial rows (two columns) ---------- */
 .radial-machines {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  grid-template-rows: repeat(4, minmax(0, 1fr));
+  grid-template-rows: repeat(var(--machine-rows, 1), minmax(88px, 1fr));
+  overflow-y: auto;
   min-height: 0;
 }
 .mrow {
@@ -86,7 +88,7 @@ button.link:hover { background: rgba(232,168,56,.12); }
   min-height: 0; min-width: 0; overflow: hidden;
 }
 .mrow:nth-child(2n) { border-right: none; }
-.mrow:nth-last-child(-n+2) { border-bottom: none; }
+.mrow.last-row { border-bottom: none; }
 .m-id { min-width: 0; }
 .m-id .os { font-size: clamp(13px, 1.05vw + 4px, 20px); font-weight: 700; letter-spacing: .04em; }
 .m-id .host, .m-id .up { font-size: clamp(9px, .55vw + 4px, 12px); color: var(--dim); margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -110,11 +112,12 @@ button.link:hover { background: rgba(232,168,56,.12); }
 .mstat .vram span:empty { display: none; }
 .mrow .mstat .vram, .nrow .mstat .vram { justify-content: center; }
 
-/* ---------- layout 1b: bar columns (4 columns x 2 rows, machines only) ---------- */
+/* ---------- layout 1b: bar columns (four columns) ---------- */
 .bars-machines {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  grid-template-rows: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(var(--machine-rows, 1), minmax(190px, 1fr));
+  overflow-y: auto;
   min-height: 0;
 }
 .bcol {
@@ -123,7 +126,7 @@ button.link:hover { background: rgba(232,168,56,.12); }
   display: flex; flex-direction: column; gap: clamp(6px, 1.1vh, 16px); min-width: 0; min-height: 0; overflow: hidden;
 }
 .bcol:nth-child(4n) { border-right: none; }
-.bcol:nth-last-child(-n+4) { border-bottom: none; }
+.bcol.last-row { border-bottom: none; }
 .bcol .head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; min-width: 0; }
 .bcol .os { font-size: clamp(13px, 1.15vw + 4px, 22px); font-weight: 700; letter-spacing: .04em; }
 .bcol .host { font-size: clamp(9px, .55vw + 4px, 12px); color: var(--dim); text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -139,11 +142,12 @@ button.link:hover { background: rgba(232,168,56,.12); }
 .bcol .top-proc { margin-top: auto; display: flex; justify-content: space-between; gap: 8px; font-size: clamp(8px, .5vw + 4px, 11px); color: var(--mute); }
 .bcol .top-proc span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-/* ---------- layout 1c: big numerals + sparklines (2 columns x 4 rows, machines only) ---------- */
+/* ---------- layout 1c: big numerals and sparklines (two columns) ---------- */
 .num-machines {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  grid-template-rows: repeat(4, minmax(0, 1fr));
+  grid-template-rows: repeat(var(--machine-rows, 1), minmax(88px, 1fr));
+  overflow-y: auto;
   min-height: 0;
 }
 .nrow {
@@ -154,7 +158,7 @@ button.link:hover { background: rgba(232,168,56,.12); }
   min-height: 0; min-width: 0; overflow: hidden;
 }
 .nrow:nth-child(2n) { border-right: none; }
-.nrow:nth-last-child(-n+2) { border-bottom: none; }
+.nrow.last-row { border-bottom: none; }
 .nrow .cpu-top { display: flex; align-items: baseline; gap: clamp(6px, .8vw, 14px); }
 .nrow .gpu-n { margin-left: auto; display: flex; align-items: baseline; gap: 5px; font-size: clamp(11px, .9vw + 4px, 19px); font-weight: 700; white-space: nowrap; }
 .nrow .gpu-n .lbl { font-size: clamp(8px, .55vw + 4px, 11px); font-weight: 400; color: var(--gpu); }
@@ -268,4 +272,36 @@ button.link:hover { background: rgba(232,168,56,.12); }
 @media (min-height: 761px) {
   .mrow .gauge svg { width: clamp(82px, 12.5vh, 124px); height: clamp(82px, 12.5vh, 124px); }
   .acard .gauge svg { width: clamp(68px, 10vh, 96px); height: clamp(68px, 10vh, 96px); }
+}
+
+.lay-settings .settings-grid { overflow: auto; grid-auto-rows: max-content; }
+.lay-settings .server-settings { grid-column: 1 / -1; border-top: 1px solid var(--line); border-right: 0; }
+.server-settings .custom-controls { flex-wrap: wrap; }
+.server-settings .server-picker { width: min(100%, 350px); }
+.server-settings input[type=checkbox] { accent-color: var(--accent); }
+.accounts-management { display: flex; flex-direction: column; gap: 12px; }
+.managed-accounts-list { display: grid; gap: 5px 20px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); }
+.managed-account { display: flex; align-items: center; gap: 8px; min-height: 36px; }
+.managed-account .account-label { width: 140px; }
+.managed-account .scard-desc { flex: 1; }
+.lay-accounts:has(.usage-summary), #board.lay-accounts:has(.usage-summary) {
+  display: block; overflow: auto;
+}
+.lay-accounts:has(.usage-summary) .accounts-grid {
+  min-height: calc(100vh - 44px); grid-auto-rows: minmax(170px, auto);
+}
+.usage-summary { padding: 16px 20px 24px; border-top: 1px solid var(--line); }
+.usage-table { border-collapse: collapse; margin-top: 12px; table-layout: fixed; width: 100%; font-size: 12px; }
+.usage-table td, .usage-table th { padding: 8px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; text-align: left; }
+
+@media (max-height: 850px) {
+  .bars-machines .bcol {
+    padding: 7px clamp(8px, 1vw, 16px);
+    gap: 4px;
+  }
+  .bars-machines .bcol > [data-f="badge"]:empty { display: none; }
+  .bars-machines .cpu-lbl .n { font-size: clamp(15px, 1vw + 6px, 22px); }
+  .bars-machines .bar { height: 8px; }
+  .bars-machines .md { padding-top: 5px; }
+  .bars-machines .mstat .n { font-size: clamp(16px, 1.15vw + 5px, 24px); }
 }

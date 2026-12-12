@@ -8,8 +8,18 @@ const { EventEmitter } = require('node:events');
 const {
   machine, accounts, claude, claudeCli, kimi, codex, grok, antigravity, glm, muse,
   kimiWindows, codexWindows, claudeUsageWindows, grokWindows, antigravitySummaryWindows, antigravityModelWindows, glmWindows, museWindows, decodeGoKeyring,
-  parseNvidia, parseIoreg, rc6Busy,
+  parseNvidia, parseIoreg, rc6Busy, linuxDistro,
 } = require('../app/collector.cjs');
+
+test('Linux uses the distribution ID, not its parent or display name', () => {
+  assert.strictEqual(linuxDistro(() => 'NAME="Ubuntu"\nID="ubuntu"\n'), 'ubuntu');
+  assert.strictEqual(linuxDistro(() => 'ID_LIKE=ubuntu\nID=linuxmint\n'), 'linuxmint');
+  assert.strictEqual(linuxDistro(file => {
+    if (file === '/etc/os-release') throw new Error('unavailable');
+    return 'ID=debian';
+  }), 'debian');
+  assert.strictEqual(linuxDistro(() => 'NAME=Ubuntu'), undefined);
+});
 
 test('kimiWindows maps all three live schema shapes; malformed never becomes 0', () => {
   const w = kimiWindows({
@@ -289,10 +299,14 @@ test('kimi expired OAuth falls back to injected kimix token; missing everything 
   const live = await kimi({
     readJson: (p) => p.includes('kimi-code.json') ? expiredCred : null,
     tokenFor: () => ({ token: 'stubbed', via: 'kimix' }),
-    fetchJson: async () => ({ usages: { limit_5h: { used_ratio: 0.5, reset_time: '2026-10-01T20:00:00Z' } } }),
+    fetchJson: async url => url.endsWith('/me')
+      ? { email: 'Example@example.com', global_id: 'person-123' }
+      : { usages: { limit_5h: { used_ratio: 0.5, reset_time: '2026-10-01T20:00:00Z' } } },
   });
   assert.strictEqual(live.status, 'live');
   assert.strictEqual(live.windows[0].used, 50);
+  assert.match(live.identity, /^[a-f0-9]{64}$/);
+  assert.equal(JSON.stringify(live).includes('example.com'), false);
   await assert.rejects(kimi({ readJson: () => null, tokenFor: () => null, readFile: () => { throw new Error('none'); } }), /missing/);
   const viaAccounts = await accounts({ kimi: { readJson: () => null, tokenFor: () => null, readFile: () => { throw new Error('none'); } } }, ['Kimi']);
   assert.strictEqual(viaAccounts[0].status, 'unavailable');

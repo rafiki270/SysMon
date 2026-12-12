@@ -134,6 +134,7 @@ class Daemon {
     this.readAccounts = readAccounts || null;
     this.clients = new Set();
     this.history = [];
+    this.distro = process.platform === 'linux' ? loadCollector()?.linuxDistro?.() : undefined;
     this.prevCpu = cpuTimes();
     this.prevRc6 = process.platform === 'linux' ? rc6Snapshot() : null;
     this.hasNvidia = true; // cleared after the first failed probe
@@ -170,6 +171,7 @@ class Daemon {
     this.last = {
       type: 'metrics',
       hostname: os.hostname(),
+      distro: this.distro,
       os: process.platform === 'darwin' ? 'MAC' : 'LINUX',
       cores: os.cpus().length,
       cpu,

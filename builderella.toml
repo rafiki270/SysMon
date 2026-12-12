@@ -1,0 +1,52 @@
+[project]
+name = "SysMon"
+
+[recipes.desktop]
+hosts = ["any"]
+requires = ["node>=24"]
+inputs = ["app", "daemon", "tests", "package.json", "package-lock.json"]
+cpu = 2
+memory = "2GiB"
+timeout = "15m"
+steps = [
+  { name = "install", run = "npm ci --no-audit --no-fund" },
+  { name = "test", needs = ["install"], run = "npm test" },
+]
+
+[recipes.flutter]
+hosts = ["any"]
+requires = ["node>=24", "git"]
+inputs = ["mobile", "scripts/flutter.cjs"]
+cpu = 2
+memory = "3GiB"
+timeout = "15m"
+steps = [
+  { name = "packages", run = ["node", "scripts/flutter.cjs", "pub", "get", "--enforce-lockfile"] },
+  { name = "analyze", needs = ["packages"], run = ["node", "scripts/flutter.cjs", "analyze", "--no-pub"] },
+  { name = "test", needs = ["packages"], run = ["node", "scripts/flutter.cjs", "test", "--no-pub"] },
+]
+
+[recipes.android]
+hosts = ["any"]
+requires = ["node>=24", "git", "android-sdk", "jdk>=17"]
+inputs = ["mobile", "scripts/flutter.cjs"]
+cpu = 3
+memory = "6GiB"
+disk = "10GiB"
+timeout = "35m"
+artifacts = ["mobile/build/app/outputs/flutter-apk/app-debug.apk"]
+run = ["node", "scripts/flutter.cjs", "build", "apk", "--debug"]
+
+[recipes.iphone]
+hosts = ["macos"]
+requires = ["node>=24", "git", "xcode>=26"]
+inputs = ["mobile", "scripts/flutter.cjs"]
+cpu = 3
+memory = "6GiB"
+disk = "12GiB"
+timeout = "35m"
+artifacts = ["mobile/SysMon-iphoneos-unsigned.zip"]
+steps = [
+  { name = "build", run = ["node", "scripts/flutter.cjs", "build", "ios", "--release", "--no-codesign"] },
+  { name = "archive", cwd = "mobile", needs = ["build"], run = ["ditto", "-c", "-k", "--keepParent", "build/ios/iphoneos/Runner.app", "SysMon-iphoneos-unsigned.zip"] },
+]
