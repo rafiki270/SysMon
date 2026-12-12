@@ -243,7 +243,7 @@ void main() {
     expect(find.text('GLM'), findsOneWidget);
     expect(find.text('GEMINI'), findsOneWidget);
     expect(
-      tester.getSize(tile('codex')).width,
+      tester.getSize(tile('claude')).width,
       greaterThan(2 * tester.getSize(tile('codex')).width),
     );
     tester.view.physicalSize = const Size(1100, 720);
@@ -254,7 +254,7 @@ void main() {
     );
     expect(
       tester.getSize(tile('kimi')).width,
-      tester.getSize(tile('claude')).width,
+      tester.getSize(tile('codex')).width,
     );
   });
 
