@@ -157,6 +157,9 @@ String _gb(num value) {
   return value.toStringAsFixed(1).replaceFirst(RegExp(r'\.0$'), '');
 }
 
+String? _capacity(dynamic used, dynamic total) =>
+    used is num && total is num ? '${_gb(used)} / ${_gb(total)} GB' : null;
+
 const _subtext = TextStyle(fontSize: 11.5, color: dim, height: 1.3);
 const _title = TextStyle(
   fontSize: 15,
@@ -180,16 +183,21 @@ class MachineTile extends StatelessWidget {
       final header = _MachineHeader(data, vertical: roomy || scaledWidth < 270);
       final usage = Column(
         mainAxisSize: MainAxisSize.min,
+        spacing: 10,
         children: [
           Meter(
             'MEM',
             data['mem'],
             color: loadColor(data['mem']),
-            detail: data['memUsed'] is num && data['memTotal'] is num
-                ? '${_gb(data['memUsed'])} / ${_gb(data['memTotal'])} GB'
-                : null,
+            detail: _capacity(data['memUsed'], data['memTotal']),
           ),
-          const SizedBox(height: 10),
+          if (data['vram'] is num)
+            Meter(
+              'VRAM',
+              data['vram'],
+              color: loadColor(data['vram']),
+              detail: _capacity(data['vramUsed'], data['vramTotal']),
+            ),
           Meter(
             'DISK',
             data['disk'],
@@ -304,10 +312,6 @@ class _MachineHeader extends StatelessWidget {
       textAlign: vertical ? TextAlign.start : TextAlign.end,
       style: _subtext,
     );
-    final vram = Text(
-      'VRAM ${metric(data['vram'])}',
-      style: _subtext.copyWith(color: loadColor(data['vram'])),
-    );
     if (vertical) {
       return Column(
         mainAxisSize: MainAxisSize.min,
@@ -317,7 +321,6 @@ class _MachineHeader extends StatelessWidget {
           name,
           address,
           if (metadata.isNotEmpty) details,
-          if (data['vram'] is num) vram,
           if (status != 'live') Badge(status),
         ],
       );
@@ -340,7 +343,6 @@ class _MachineHeader extends StatelessWidget {
             children: [
               if (status != 'live') Badge(status),
               if (metadata.isNotEmpty) details,
-              if (data['vram'] is num) vram,
             ],
           ),
         ),

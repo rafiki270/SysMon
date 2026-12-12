@@ -106,6 +106,8 @@ void main() {
                     'disk': 97,
                     'diskFree': 56.506130432,
                     'vram': 90,
+                    'vramUsed': 21.646484375,
+                    'vramTotal': 24,
                   }, BoardView.radial),
                 ],
               ),
@@ -114,10 +116,13 @@ void main() {
         ),
       );
       expect(tester.getSize(find.byType(Gauge).first).width, lessThan(60));
-      expect(find.text('VRAM 90%'), findsOneWidget);
+      expect(find.text('VRAM'), findsOneWidget);
+      expect(find.text('90%'), findsOneWidget);
+      final vram = tester.getRect(find.text('21.6 / 24 GB'));
       final memory = tester.getRect(find.text('79.1 / 134.6 GB'));
       final disk = tester.getRect(find.text('56.5 GB free'));
-      expect(memory.bottom, lessThan(disk.top));
+      expect(memory.bottom, lessThan(vram.top));
+      expect(vram.bottom, lessThan(disk.top));
       expect(disk.right, lessThan(tester.getRect(find.text('97%')).left));
     },
   );
