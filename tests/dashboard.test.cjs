@@ -82,13 +82,15 @@ test('T3 imports separate instances and source accounts and only emits dashboard
   const instances = [
     { instanceId: 'claudeAgent', driver: 'claudeAgent', usageLimits: limits },
     { instanceId: 'claude_work', driver: 'claudeAgent', displayName: 'Work Claude', usageLimits: limits },
+    { instanceId: 'claude_out', driver: 'claudeAgent', auth: { status: 'unauthenticated' }, usageLimits: limits },
     { instanceId: 'unused', driver: 'cursor', status: 'disabled' },
   ];
   const accounts = accountRows({ providers: instances }, [{
     id: 'subscriptions', label: 'Subscriptions', quotaAccounts: [{ id: 'coding', label: 'Coding plan', windows: limits.windows }],
   }], 'dictator');
-  assert.deepEqual(accounts.map(a => a.id), ['t3-claudeAgent', 't3-claude_work', 't3-source-subscriptions-coding']);
+  assert.deepEqual(accounts.map(a => a.id), ['t3-claudeAgent', 't3-claude_work', 't3-claude_out', 't3-source-subscriptions-coding']);
   assert.equal(accounts[0].windows[0].used, 85);
+  assert.equal(accounts[2].status, 'auth');
   assert.equal(JSON.stringify(accounts).includes('private'), false);
   const m = new Monitor();
   m.imported = accounts;

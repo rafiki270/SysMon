@@ -109,7 +109,7 @@ function reconcileAccount(old, reading) {
     lastSuccessAt: keepWindows ? old.lastSuccessAt : null,
     identity: reading.identity || (keepWindows ? old.identity : undefined),
     windows: keepWindows ? old.windows : reading.windows || [],
-    status: keepWindows ? 'stale' : reading.status,
+    status: keepWindows && reading.status !== 'auth' ? 'stale' : reading.status,
   };
 }
 

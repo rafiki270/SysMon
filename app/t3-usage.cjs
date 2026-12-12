@@ -31,12 +31,13 @@ function windowsFor(windows = []) {
 
 function quotaRow({ id, host, vendor, label, plan, limits, source, auth }) {
   const windows = windowsFor(limits?.windows);
+  const needsSignIn = auth === 'unauthenticated' || limits?.needsUsageAccess;
   return {
     id, host, vendor, label, plan, windows, source,
-    status: windows.length ? 'live' : limits?.needsUsageAccess || auth === 'unauthenticated' ? 'auth' : 'unavailable',
+    status: needsSignIn ? 'auth' : windows.length ? 'live' : 'unavailable',
     sampledAt: Date.parse(limits?.checkedAt) || null,
-    message: windows.length ? null : limits?.needsUsageAccess ? 'Allow usage access in T3 Code'
-      : auth === 'unauthenticated' ? 'Sign in through T3 Code' : 'T3 Code has no quota reading',
+    message: limits?.needsUsageAccess ? 'Allow usage access in T3 Code'
+      : auth === 'unauthenticated' ? 'Sign in through T3 Code' : windows.length ? null : 'T3 Code has no quota reading',
   };
 }
 

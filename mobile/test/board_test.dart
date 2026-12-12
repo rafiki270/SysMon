@@ -231,19 +231,19 @@ void main() {
     expect(inside('claude', find.text('Fable')), findsOneWidget);
     expect(inside('claude', find.text('24%')), findsOneWidget);
     expect(inside('gemini', find.byType(Gauge)), findsOneWidget);
-    expect(inside('kimi', find.byType(Gauge)), findsNWidgets(3));
+    expect(inside('kimi', find.byType(Gauge)), findsNWidgets(2));
     expect(inside('kimi', find.text('Monthly')), findsOneWidget);
     expect(inside('kimi', find.text('Mac · dictator · Maxis')), findsOneWidget);
     expect(inside('kimi', find.text('5h')), findsOneWidget);
     expect(inside('kimi', find.text('Monthly coding')), findsOneWidget);
-    expect(inside('kimi', find.text('70%')), findsOneWidget);
+    expect(inside('kimi', find.text('70% left')), findsOneWidget);
     expect(find.byType(LinearProgressIndicator), findsNothing);
     expect(find.textContaining('Opus'), findsNothing);
     expect(find.textContaining('Claude & GPT'), findsNothing);
     expect(find.text('GLM'), findsOneWidget);
     expect(find.text('GEMINI'), findsOneWidget);
     expect(
-      tester.getSize(tile('claude')).width,
+      tester.getSize(tile('codex')).width,
       greaterThan(2 * tester.getSize(tile('codex')).width),
     );
     tester.view.physicalSize = const Size(1100, 720);
@@ -320,7 +320,12 @@ void main() {
         'resetAt': start.add(Duration(minutes: minutes)).millisecondsSinceEpoch,
       };
       final accounts = <Json>[
-        {'id': 'auth', 'vendor': 'Claude', 'status': 'auth'},
+        {
+          'id': 'auth',
+          'vendor': 'Claude',
+          'status': 'auth',
+          'windows': [quota('Weekly', 1)],
+        },
         {
           'id': 'kimi',
           'vendor': 'Kimi',
@@ -341,6 +346,7 @@ void main() {
           'windows': [
             quota('Weekly', 60),
             quota('Fable', 20),
+            quota('5h', 70),
             quota('Opus', 1),
           ],
         },
@@ -355,13 +361,13 @@ void main() {
           'windows': [quota('Daily', 0)],
         },
       ];
-      Future<void> render(int minutes) => tester.pumpWidget(
+      Future<void> render(int minutes, AccountSort sort) => tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
             body: AccountBoard(
               accounts: accounts,
               machines: const [],
-              sort: AccountSort.reset,
+              sort: sort,
               now: start.add(Duration(minutes: minutes)),
             ),
           ),
@@ -377,21 +383,27 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       for (final width in [440.0, 820.0, 1280.0]) {
         tester.view.physicalSize = Size(width, 1300);
-        await render(0);
-        expect(order(), ['kimi', 'codex', 'gemini', 'claude', 'auth', 'other']);
-        final small = tester.getSize(card('codex')).width;
-        expect(tester.getSize(card('auth')).width, closeTo(small, .01));
-        expect(tester.getSize(card('claude')).width, closeTo(small, .01));
-        expect(tester.getSize(card('kimi')).width, greaterThan(small * 2));
-        await render(3);
-        expect(order(), ['codex', 'gemini', 'claude', 'kimi', 'auth', 'other']);
+        await render(0, AccountSort.provider);
+        expect(order(), ['codex', 'claude', 'gemini', 'kimi', 'other', 'auth']);
         expect(
           tester.getTopLeft(card('auth')).dy,
-          greaterThanOrEqualTo(tester.getTopLeft(card('kimi')).dy),
+          greaterThan(tester.getBottomLeft(card('other')).dy),
         );
-        await render(41);
+        await render(0, AccountSort.reset);
+        expect(order(), ['kimi', 'codex', 'gemini', 'claude', 'other', 'auth']);
+        final small = tester.getSize(card('codex')).width;
+        expect(tester.getSize(card('auth')).width, closeTo(small, .01));
+        expect(tester.getSize(card('kimi')).width, closeTo(small, .01));
+        expect(tester.getSize(card('claude')).width, greaterThan(small * 2));
+        await render(3, AccountSort.reset);
+        expect(order(), ['codex', 'gemini', 'claude', 'kimi', 'other', 'auth']);
+        expect(
+          tester.getTopLeft(card('auth')).dy,
+          greaterThan(tester.getBottomLeft(card('kimi')).dy),
+        );
+        await render(41, AccountSort.reset);
         // Once all other deadlines pass, provider order breaks their tie.
-        expect(order(), ['claude', 'kimi', 'codex', 'auth', 'gemini', 'other']);
+        expect(order(), ['claude', 'kimi', 'codex', 'gemini', 'other', 'auth']);
       }
     },
   );

@@ -333,7 +333,9 @@
     board.className = 'lay-accounts';
     board.append(header());
     const grid = el('section', 'accounts-grid');
-    const ordered = [...state.accounts].sort((x, y) => (ACCOUNT_ORDER[x.id] ?? 99) - (ACCOUNT_ORDER[y.id] ?? 99));
+    const ordered = [...state.accounts].sort((x, y) =>
+      Number(x.status === 'auth') - Number(y.status === 'auth') ||
+      (ACCOUNT_ORDER[x.id] ?? 99) - (ACCOUNT_ORDER[y.id] ?? 99));
     for (const a of ordered) grid.append(accountCardFull(a));
     board.append(grid);
     if (state.usage) {
@@ -843,7 +845,7 @@
     bindHoverTracking();
     [settings, state] = await Promise.all([window.sysmon.settings(), window.sysmon.snapshot()]);
     window.sysmon.onUpdate(s => {
-      const signature = v => layout === 'accounts' ? JSON.stringify([v.accounts.map(a => [a.id, a.label, a.host, a.hosts]), !!v.usage])
+      const signature = v => layout === 'accounts' ? JSON.stringify([v.accounts.map(a => [a.id, a.label, a.host, a.hosts, a.status === 'auth']), !!v.usage])
         : JSON.stringify(v.machines.map(m => [m.id, m.os, m.distro]));
       const rebuild = layout !== 'settings' && signature(state) !== signature(s);
       state = s;

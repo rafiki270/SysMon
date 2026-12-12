@@ -90,6 +90,10 @@ test('reconcileAccount without history stays explicit unavailable/auth', () => {
   assert.strictEqual(r.status, 'auth');
   const u = reconcileAccount(null, { vendor: 'Muse', status: 'unavailable', message: 'No active subscription', windows: [] });
   assert.strictEqual(u.status, 'unavailable');
+  const windows = [{ label: 'Weekly', used: 28 }];
+  const signedOut = reconcileAccount({ status: 'live', windows }, { status: 'auth', windows: [] });
+  assert.strictEqual(signedOut.status, 'auth');
+  assert.deepStrictEqual(signedOut.windows, windows);
 });
 
 test('watchdog marks silent live machines stale', () => {

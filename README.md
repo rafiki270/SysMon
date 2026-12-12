@@ -48,7 +48,9 @@ profile on the host reading it. Emails and fingerprints stay out of the dashboar
   use the desktop grid in landscape and stack panels in portrait.
   On **AI**, tap the active tab again or use **SET → AI account order** to
   switch between provider order and the soonest upcoming quota reset. The app
-  saves the choice on the device. Cards with three gauges span two columns.
+  saves the choice on the device. Signed-out accounts appear last in either
+  order. Cards with three gauges span two columns. Kimi uses two gauges and
+  lists any additional quota windows below them.
 - `app/monitor.cjs`, `app/collector.cjs` and `app/link.cjs` collect telemetry and quotas.
   Failed reads keep the last good reading with a stale status. Machines never
   reached remain offline.

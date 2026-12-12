@@ -49,6 +49,7 @@ async function expectAccountsScreen(page) {
   await expect(page.locator('[data-a="dictator-Kimi"] .vendor')).toContainText('Kimi Code');
   await expect(page.locator('[data-a="dictator-GLM"] .vendor')).toContainText('Claude (GLM)');
   await expect(page.locator('[data-a="dictator-Muse"] .vendor')).toContainText('Muse Code');
+  await expect(page.locator('[data-a]').last()).toHaveAttribute('data-a', 'minis-Claude');
 }
 
 async function expectGpu(page, layout) {

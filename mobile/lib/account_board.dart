@@ -105,8 +105,6 @@ num _nextReset(List<Json> windows, DateTime now) {
   return earliest;
 }
 
-const _maxGauges = 3;
-
 class AccountBoard extends StatelessWidget {
   const AccountBoard({
     super.key,
@@ -183,40 +181,49 @@ class AccountBoard extends StatelessWidget {
               key: ValueKey(row.account['id']),
             ),
         ];
+        final active = tiles.where((tile) => !tile.needsSignIn).toList();
+        final signedOut = tiles.where((tile) => tile.needsSignIn).toList();
+        Widget grid(List<AccountTile> cards) {
+          // With mixed card widths, masonry can place a later card above an
+          // earlier one. Use rows for reset order when a card spans columns.
+          if (sort == AccountSort.reset &&
+              columns > 2 &&
+              cards.any((tile) => tile.span > 1)) {
+            return Wrap(
+              spacing: 10,
+              runSpacing: 10,
+              children: [
+                for (final card in cards)
+                  SizedBox(
+                    width: (box.maxWidth - 10) / columns * card.span - 10,
+                    child: card,
+                  ),
+              ],
+            );
+          }
+          return StaggeredGrid.count(
+            crossAxisCount: columns,
+            mainAxisSpacing: 10,
+            crossAxisSpacing: 10,
+            children: [
+              for (final card in cards)
+                StaggeredGridTile.fit(
+                  key: card.key,
+                  crossAxisCellCount: columns == 1 ? 1 : card.span,
+                  child: card,
+                ),
+            ],
+          );
+        }
+
         return ListView(
           key: PageStorageKey(sort),
           padding: const EdgeInsets.all(10),
           children: [
-            // A three-column masonry grid can place later cards above a
-            // two-column one. Keep chronological reading order on tablets.
-            if (sort == AccountSort.reset &&
-                columns > 2 &&
-                tiles.any((tile) => tile.span > 1))
-              Wrap(
-                spacing: 10,
-                runSpacing: 10,
-                children: [
-                  for (final tile in tiles)
-                    SizedBox(
-                      width: (box.maxWidth - 10) / columns * tile.span - 10,
-                      child: tile,
-                    ),
-                ],
-              )
-            else if (tiles.isNotEmpty)
-              StaggeredGrid.count(
-                crossAxisCount: columns,
-                mainAxisSpacing: 10,
-                crossAxisSpacing: 10,
-                children: [
-                  for (final tile in tiles)
-                    StaggeredGridTile.fit(
-                      key: tile.key,
-                      crossAxisCellCount: columns == 1 ? 1 : tile.span,
-                      child: tile,
-                    ),
-                ],
-              ),
+            if (active.isNotEmpty) grid(active),
+            if (active.isNotEmpty && signedOut.isNotEmpty)
+              const SizedBox(height: 10),
+            if (signedOut.isNotEmpty) grid(signedOut),
             if (usage != null) UsageTotals(usage!),
           ],
         );
@@ -239,7 +246,9 @@ class AccountTile extends StatelessWidget {
   final DateTime now;
   final String host;
   final List<Json> windows;
-  int get span => windows.length > 2 ? 2 : 1;
+  bool get needsSignIn => data['status'] == 'auth';
+  int get gaugeLimit => _provider(data) == 'kimi' ? 2 : 3;
+  int get span => gaugeLimit > 2 && windows.length > 2 ? 2 : 1;
 
   @override
   Widget build(BuildContext context) {
@@ -280,11 +289,11 @@ class AccountTile extends StatelessWidget {
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                for (final window in windows.take(_maxGauges))
+                for (final window in windows.take(gaugeLimit))
                   Expanded(child: _QuotaGauge(window, now)),
               ],
             ),
-            for (final window in windows.skip(_maxGauges))
+            for (final window in windows.skip(gaugeLimit))
               Padding(
                 padding: const EdgeInsets.only(top: 10),
                 child: Wrap(
