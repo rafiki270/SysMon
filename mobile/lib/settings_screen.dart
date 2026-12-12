@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'account_board.dart';
 import 'board.dart';
 import 'dashboard_api.dart';
 
@@ -13,6 +14,8 @@ class SettingsScreen extends StatefulWidget {
     required this.onSelectServer,
     required this.flipSeconds,
     required this.onFlipChanged,
+    required this.accountSort,
+    required this.onSortChanged,
   });
   final DashboardApi? api;
   final String? problem;
@@ -21,6 +24,8 @@ class SettingsScreen extends StatefulWidget {
   final ValueChanged<DashboardConnection> onSelectServer;
   final int flipSeconds;
   final ValueChanged<int> onFlipChanged;
+  final AccountSort accountSort;
+  final ValueChanged<AccountSort> onSortChanged;
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -176,6 +181,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ],
           onChanged: (seconds) {
             if (seconds != null) widget.onFlipChanged(seconds);
+          },
+        ),
+        const SizedBox(height: 16),
+        DropdownButtonFormField<AccountSort>(
+          initialValue: widget.accountSort,
+          isExpanded: true,
+          decoration: const InputDecoration(
+            labelText: 'AI account order',
+            helperText: 'Tap the active AI tab to switch order.',
+          ),
+          items: [
+            for (final sort in AccountSort.values)
+              DropdownMenuItem(value: sort, child: Text(sort.label)),
+          ],
+          onChanged: (sort) {
+            if (sort != null) widget.onSortChanged(sort);
           },
         ),
         if (api != null) ...[

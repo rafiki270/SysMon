@@ -6,6 +6,14 @@ import 'dashboard_api.dart';
 
 const _providers = ['codex', 'claude', 'gemini', 'kimi', 'glm', 'grok'];
 
+enum AccountSort {
+  provider('Provider order'),
+  reset('Reset soonest');
+
+  const AccountSort(this.label);
+  final String label;
+}
+
 String _provider(Json account) {
   final vendor = (account['vendor'] ?? account['label'] ?? '').toString();
   return switch (vendor.trim().toLowerCase()) {
@@ -60,6 +68,7 @@ String _windowName(Json window) {
 List<Json> _windows(Json account) {
   final gemini = _provider(account) == 'gemini';
   final windows = objects(account['windows']).where((window) {
+    if (window['used'] is! num) return false;
     final label = (window['label'] as String? ?? '').toLowerCase();
     if (label.contains('opus')) return false;
     return !gemini || !RegExp(r'claude|gpt').hasMatch(label);
@@ -81,18 +90,37 @@ List<Json> _windows(Json account) {
 num? _remaining(Json window) =>
     window['used'] is num ? 100 - (window['used'] as num).clamp(0, 100) : null;
 
+// Rank only the quotas the user can see. Once a reset passes, the next
+// future window takes over even if the host hasn't sent a new reading yet.
+num _nextReset(List<Json> windows, DateTime now) {
+  num earliest = double.infinity;
+  for (final window in windows) {
+    final reset = window['resetAt'];
+    if (reset is num &&
+        reset > now.millisecondsSinceEpoch &&
+        reset < earliest) {
+      earliest = reset;
+    }
+  }
+  return earliest;
+}
+
+const _maxGauges = 3;
+
 class AccountBoard extends StatelessWidget {
   const AccountBoard({
     super.key,
     required this.accounts,
     required this.machines,
     required this.now,
+    this.sort = AccountSort.provider,
     this.usage,
   });
 
   final List<Json> accounts;
   final List<Json> machines;
   final DateTime now;
+  final AccountSort sort;
   final Json? usage;
 
   @override
@@ -104,9 +132,19 @@ class AccountBoard extends StatelessWidget {
           machine['name'] ?? machine['id'],
         ].join(' · '),
     };
-    final sorted = orderedAccounts(accounts);
+    final sorted = [
+      for (final (index, account) in orderedAccounts(accounts).indexed)
+        (index: index, account: account, windows: _windows(account)),
+    ];
+    if (sort == AccountSort.reset) {
+      final resets = [for (final row in sorted) _nextReset(row.windows, now)];
+      sorted.sort((a, b) {
+        final byTime = resets[a.index].compareTo(resets[b.index]);
+        return byTime != 0 ? byTime : a.index.compareTo(b.index);
+      });
+    }
     final counts = <(String, String), int>{};
-    for (final account in sorted) {
+    for (final account in accounts) {
       final key = (_displayName(account), account['host'] as String? ?? '');
       counts[key] = (counts[key] ?? 0) + 1;
     }
@@ -131,23 +169,47 @@ class AccountBoard extends StatelessWidget {
           < 1220 => 4,
           _ => 5,
         };
+        final tiles = [
+          for (final row in sorted)
+            AccountTile(
+              row.account,
+              now,
+              windows: row.windows,
+              host: location(row.account),
+              key: ValueKey(row.account['id']),
+            ),
+        ];
         return ListView(
-          key: const PageStorageKey(BoardView.accounts),
+          key: PageStorageKey(sort),
           padding: const EdgeInsets.all(10),
           children: [
-            if (sorted.isNotEmpty)
+            // A three-column masonry grid can place later cards above a
+            // two-column one. Keep chronological reading order on tablets.
+            if (sort == AccountSort.reset &&
+                columns > 2 &&
+                tiles.any((tile) => tile.span > 1))
+              Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                children: [
+                  for (final tile in tiles)
+                    SizedBox(
+                      width: (box.maxWidth - 10) / columns * tile.span - 10,
+                      child: tile,
+                    ),
+                ],
+              )
+            else if (tiles.isNotEmpty)
               StaggeredGrid.count(
                 crossAxisCount: columns,
                 mainAxisSpacing: 10,
                 crossAxisSpacing: 10,
                 children: [
-                  for (final account in sorted)
+                  for (final tile in tiles)
                     StaggeredGridTile.fit(
-                      key: ValueKey(account['id']),
-                      crossAxisCellCount: _provider(account) == 'claude'
-                          ? 2
-                          : 1,
-                      child: AccountTile(account, now, host: location(account)),
+                      key: tile.key,
+                      crossAxisCellCount: columns == 1 ? 1 : tile.span,
+                      child: tile,
                     ),
                 ],
               ),
@@ -162,15 +224,21 @@ class AccountBoard extends StatelessWidget {
 const _info = TextStyle(fontSize: 11, color: dim, height: 1.35);
 
 class AccountTile extends StatelessWidget {
-  const AccountTile(this.data, this.now, {super.key, required this.host});
+  const AccountTile(
+    this.data,
+    this.now, {
+    super.key,
+    required this.host,
+    required this.windows,
+  });
   final Json data;
   final DateTime now;
   final String host;
+  final List<Json> windows;
+  int get span => windows.length > 2 ? 2 : 1;
 
   @override
   Widget build(BuildContext context) {
-    final windows = _windows(data);
-    final maxGauges = _provider(data) == 'claude' ? 3 : 2;
     final status = data['status'] as String? ?? 'unavailable';
     final plan = data['plan'] as String?;
     final message = data['message'] as String?;
@@ -208,11 +276,11 @@ class AccountTile extends StatelessWidget {
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                for (final window in windows.take(maxGauges))
+                for (final window in windows.take(_maxGauges))
                   Expanded(child: _QuotaGauge(window, now)),
               ],
             ),
-            for (final window in windows.skip(maxGauges))
+            for (final window in windows.skip(_maxGauges))
               Padding(
                 padding: const EdgeInsets.only(top: 10),
                 child: Wrap(

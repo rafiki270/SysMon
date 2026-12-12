@@ -16,14 +16,14 @@ const { AccountConfig, legacyAccounts } = require('./accounts.cjs');
 const hosts = [
   { id: 'minis', name: 'Minis', os: 'WINDOWS', address: '192.168.1.165', ssh: 'ondre@Minis.local', fallback: 'ondre@192.168.1.165', localPort: 17378 },
   { id: 'dictator', name: 'dictator', os: 'MAC', address: '192.168.1.229', ssh: 'dictator@dictator.local', fallback: 'dictator@192.168.1.229', localPort: 17379 },
-  { id: 'umac', name: 'umac', os: 'LINUX', address: '192.168.1.192', ssh: 'umac@umac.local', fallback: 'umac@192.168.1.192', localPort: 17380 },
+  { id: 'umac', name: 'umac', os: 'LINUX', distro: 'ubuntu', address: '192.168.1.192', ssh: 'umac@umac.local', fallback: 'umac@192.168.1.192', localPort: 17380 },
   { id: 'maxis', name: 'Maxis', os: 'WINDOWS', address: '192.168.1.90', ssh: 'ondre@Maxis.local', fallback: 'ondre@192.168.1.90', localPort: 17381 },
   { id: 'liberator', name: 'Liberator', os: 'MAC', address: '192.168.1.182', ssh: 'pro@liberator.local', fallback: 'pro@192.168.1.182', localPort: 17383 },
   { id: 'rog', name: 'ROG Ally', os: 'WINDOWS', address: '192.168.1.231', ssh: 'ondre@192.168.1.231', localPort: 17384 },
-  { id: 'build1', name: 'build1', os: 'LINUX', address: 'build1.unlikeotherai.com', ssh: 'root@build1.unlikeotherai.com', fallback: 'root@195.242.153.21', localPort: 17385 },
-  { id: 'staging', name: 'Staging', os: 'LINUX', address: 'unlikeotherai.com', ssh: 'nessie-hetzner', fallback: 'root@178.105.82.46', localPort: 17382 },
-  { id: 'server1', name: 'server1', os: 'LINUX', address: '192.168.1.230', ssh: 'server@server1.local', fallback: 'server@192.168.1.230', machineReader: 'systemPython' },
-  { id: 'server2', name: 'server2', os: 'LINUX', address: '192.168.1.116', ssh: 'server@server2.local', fallback: 'server@192.168.1.116', machineReader: 'systemPython' },
+  { id: 'build1', name: 'build1', os: 'LINUX', distro: 'ubuntu', address: 'build1.unlikeotherai.com', ssh: 'root@build1.unlikeotherai.com', fallback: 'root@195.242.153.21', localPort: 17385 },
+  { id: 'staging', name: 'Staging', os: 'LINUX', distro: 'ubuntu', address: 'unlikeotherai.com', ssh: 'nessie-hetzner', fallback: 'root@178.105.82.46', localPort: 17382 },
+  { id: 'server1', name: 'server1', os: 'LINUX', distro: 'ubuntu', address: '192.168.1.230', ssh: 'server@server1.local', fallback: 'server@192.168.1.230', machineReader: 'systemPython' },
+  { id: 'server2', name: 'server2', os: 'LINUX', distro: 'ubuntu', address: '192.168.1.116', ssh: 'server@server2.local', fallback: 'server@192.168.1.116', machineReader: 'systemPython' },
 ];
 
 const HOST_ACCOUNTS = legacyAccounts;

@@ -38,6 +38,9 @@ For an independently managed service, use your OS service manager to run
 - `app/main.cjs` and `app/renderer/` manage the desktop window, tray and board.
 - `mobile/` contains the Flutter app. Phones use portrait. Android tablets and iPads
   use the desktop grid in landscape and stack panels in portrait.
+  On **AI**, tap the active tab again or use **SET → AI account order** to
+  switch between provider order and the soonest upcoming quota reset. The app
+  saves the choice on the device. Cards with three gauges span two columns.
 - `app/monitor.cjs`, `app/collector.cjs` and `app/link.cjs` collect telemetry and quotas.
   Failed reads keep the last good reading with a stale status. Machines never
   reached remain offline.
@@ -59,7 +62,10 @@ For an independently managed service, use your OS service manager to run
 | server1   | Linux   | `server@server1.local` / `server@192.168.1.230`                | system Python over SSH |
 | server2   | Linux   | `server@server2.local` / `server@192.168.1.116`                | system Python over SSH |
 
-Every machine is labelled by name beside its OS icon (Windows, Apple, Linux).
+Each machine shows its name and OS icon. Linux hosts use Tux, with the Ubuntu
+logo for Ubuntu. The reported distribution takes precedence over the host
+configuration. The offline icons come from Font Awesome Free 7 (CC BY 4.0).
+The mobile Linux and Ubuntu icons are raster copies of the desktop SVGs.
 Offline machines (such as Liberator and ROG Ally when powered off) remain
 explicitly `offline` with `—` values until reachable.
 

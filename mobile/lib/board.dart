@@ -178,8 +178,9 @@ class MachineTile extends StatelessWidget {
       final scaledWidth =
           box.maxWidth / MediaQuery.textScalerOf(context).scale(1);
       final bars = view == BoardView.bars;
-      final roomy = scaledWidth >= 530 && !bars;
-      final stack = scaledWidth < 310 || bars;
+      final history = view == BoardView.numerals;
+      final roomy = scaledWidth >= 530 && !bars && !history;
+      final stack = scaledWidth < (history ? 520 : 310) || bars;
       final header = _MachineHeader(data, vertical: roomy || scaledWidth < 270);
       final usage = Column(
         mainAxisSize: MainAxisSize.min,
@@ -262,7 +263,7 @@ class MachineTile extends StatelessWidget {
             Expanded(flex: 4, child: header),
             const SizedBox(width: 16),
           ],
-          processor,
+          if (history) Expanded(flex: 6, child: processor) else processor,
           const SizedBox(width: 22),
           Expanded(flex: 5, child: usage),
         ],
@@ -284,14 +285,17 @@ class _MachineHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final osIcon = switch (data['os']) {
-      'MAC' => Icons.apple,
-      'WINDOWS' => Icons.window_outlined,
-      _ => Icons.computer,
+      'MAC' => const Icon(Icons.apple, size: 17, color: ink),
+      'WINDOWS' => const Icon(Icons.window_outlined, size: 17, color: ink),
+      'LINUX' || 'UBUNTU' => _linuxIcon(
+        data['os'] == 'UBUNTU' || data['distro'] == 'ubuntu',
+      ),
+      _ => const Icon(Icons.computer, size: 17, color: ink),
     };
     final status = data['status'] as String? ?? 'connecting';
     final name = Row(
       children: [
-        Icon(osIcon, size: 17, color: ink),
+        osIcon,
         const SizedBox(width: 7),
         Flexible(
           child: Text(
@@ -303,12 +307,25 @@ class _MachineHeader extends StatelessWidget {
     );
     final address = Text(data['address'] as String? ?? '', style: _subtext);
     final elapsed = uptime(data['uptime']);
-    final metadata = [
-      if (data['cores'] != null) '${data['cores']} cores',
-      if (elapsed.isNotEmpty) 'Up $elapsed',
-    ].join('  ·  ');
-    final details = Text(
-      metadata,
+    final cores = data['cores'];
+    final details = Text.rich(
+      TextSpan(
+        children: [
+          if (cores != null) ...[
+            TextSpan(
+              text: '$cores',
+              style: const TextStyle(
+                color: ink,
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const TextSpan(text: ' cores'),
+            if (elapsed.isNotEmpty) const TextSpan(text: '  ·  '),
+          ],
+          if (elapsed.isNotEmpty) TextSpan(text: 'Up $elapsed'),
+        ],
+      ),
       textAlign: vertical ? TextAlign.start : TextAlign.end,
       style: _subtext,
     );
@@ -320,7 +337,7 @@ class _MachineHeader extends StatelessWidget {
         children: [
           name,
           address,
-          if (metadata.isNotEmpty) details,
+          if (cores != null || elapsed.isNotEmpty) details,
           if (status != 'live') Badge(status),
         ],
       );
@@ -342,13 +359,21 @@ class _MachineHeader extends StatelessWidget {
             spacing: 3,
             children: [
               if (status != 'live') Badge(status),
-              if (metadata.isNotEmpty) details,
+              if (cores != null || elapsed.isNotEmpty) details,
             ],
           ),
         ),
       ],
     );
   }
+
+  Widget _linuxIcon(bool ubuntu) => Image.asset(
+    ubuntu ? 'assets/icons/ubuntu.png' : 'assets/icons/linux.png',
+    width: 19,
+    height: 19,
+    color: ink,
+    semanticLabel: ubuntu ? 'Ubuntu' : 'Linux',
+  );
 }
 
 class _History extends StatelessWidget {
@@ -356,33 +381,30 @@ class _History extends StatelessWidget {
   final Json data;
 
   @override
-  Widget build(BuildContext context) => SizedBox(
-    width: 118,
-    child: Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Wrap(
-          spacing: 8,
-          children: [
-            for (final key in ['cpu', 'gpu'])
-              Text(
-                '${key.toUpperCase()} ${metric(data[key])}',
-                style: TextStyle(
-                  color: key == 'cpu' ? loadColor(data[key]) : blue,
-                  fontSize: 11,
-                  fontWeight: FontWeight.bold,
-                ),
+  Widget build(BuildContext context) => Column(
+    mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Wrap(
+        spacing: 16,
+        children: [
+          for (final key in ['cpu', 'gpu'])
+            Text(
+              '${key.toUpperCase()} ${metric(data[key])}',
+              style: TextStyle(
+                color: key == 'cpu' ? green : blue,
+                fontSize: 12,
+                fontWeight: FontWeight.bold,
               ),
-          ],
-        ),
-        const SizedBox(height: 6),
-        SizedBox(
-          height: 32,
-          width: double.infinity,
-          child: CustomPaint(painter: Spark(objects(data['history']))),
-        ),
-      ],
-    ),
+            ),
+        ],
+      ),
+      const SizedBox(height: 8),
+      SizedBox(
+        height: 64,
+        child: CustomPaint(painter: Spark(objects(data['history']))),
+      ),
+    ],
   );
 }
 
@@ -501,11 +523,10 @@ class Spark extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    canvas.drawLine(
-      Offset(0, size.height),
-      Offset(size.width, size.height),
-      Paint()..color = line,
-    );
+    final guide = Paint()..color = line;
+    for (final y in [0.0, size.height / 2, size.height]) {
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), guide);
+    }
     if (points.length < 2) return;
     for (final (field, color) in [('gpu', blue), ('cpu', green)]) {
       final path = Path();
@@ -530,7 +551,9 @@ class Spark extends CustomPainter {
         Paint()
           ..color = color
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.3,
+          ..strokeWidth = 1.7
+          ..strokeJoin = StrokeJoin.round
+          ..strokeCap = StrokeCap.round,
       );
     }
   }

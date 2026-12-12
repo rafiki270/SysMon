@@ -23,11 +23,11 @@ async function expectMachineScreen(page) {
     ['rog', 'ROG ALLY', 'windows'],
     ['dictator', 'DICTATOR', 'apple'],
     ['liberator', 'LIBERATOR', 'apple'],
-    ['umac', 'UMAC', 'linux'],
-    ['build1', 'BUILD1', 'linux'],
-    ['staging', 'STAGING', 'linux'],
-    ['server1', 'SERVER1', 'linux'],
-    ['server2', 'SERVER2', 'linux'],
+    ['umac', 'UMAC', 'ubuntu'],
+    ['build1', 'BUILD1', 'ubuntu'],
+    ['staging', 'STAGING', 'ubuntu'],
+    ['server1', 'SERVER1', 'ubuntu'],
+    ['server2', 'SERVER2', 'ubuntu'],
   ]) {
     await expect(page.locator(`[data-m="${id}"] .os`).first()).toHaveText(label);
     await expect(page.locator(`[data-m="${id}"] .computer-icon`).first()).toHaveAttribute('data-icon', iconName);

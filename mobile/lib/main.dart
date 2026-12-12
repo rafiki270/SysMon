@@ -55,6 +55,8 @@ class _DashboardPageState extends State<DashboardPage> {
   String? _problem;
   BoardView _view = BoardView.radial;
   BoardView _performance = BoardView.radial;
+  AccountSort _accountSort = AccountSort.provider;
+  static const _sortKey = 'sysmon.accountSort';
   DateTime _now = DateTime.now();
   DateTime _lastSelection = DateTime.now();
   Timer? _clock;
@@ -107,7 +109,8 @@ class _DashboardPageState extends State<DashboardPage> {
       DashboardApi.storage.read(key: DashboardApi.previousSelectionKey),
       DashboardApi.storage.read(key: 'sysmon.flip'),
       DashboardApi.storage.read(key: 'sysmon.layout'),
-    ]).catchError((_) => <String?>[null, null, null, null]);
+      DashboardApi.storage.read(key: _sortKey),
+    ]).catchError((_) => <String?>[null, null, null, null, null]);
     if (!mounted) return;
     final saved =
         DashboardConnection.saved(result[0]) ??
@@ -115,6 +118,10 @@ class _DashboardPageState extends State<DashboardPage> {
     setState(() {
       _api = saved == null ? null : DashboardApi(saved);
       _flipSeconds = int.tryParse(result[2] ?? '') ?? 0;
+      _accountSort = AccountSort.values.firstWhere(
+        (sort) => sort.name == result[4],
+        orElse: () => AccountSort.provider,
+      );
       _performance = BoardView.values.firstWhere(
         (value) =>
             value.name == result[3] && value.index < BoardView.accounts.index,
@@ -225,6 +232,14 @@ class _DashboardPageState extends State<DashboardPage> {
   }
 
   void _select(BoardView view) {
+    if (view == BoardView.accounts && view == _view) {
+      _setAccountSort(
+        _accountSort == AccountSort.provider
+            ? AccountSort.reset
+            : AccountSort.provider,
+      );
+      return;
+    }
     setState(() {
       _view = view;
       _lastSelection = DateTime.now();
@@ -237,6 +252,18 @@ class _DashboardPageState extends State<DashboardPage> {
             .catchError((_) {}),
       );
     }
+  }
+
+  void _setAccountSort(AccountSort sort) {
+    setState(() {
+      _accountSort = sort;
+      _lastSelection = DateTime.now();
+    });
+    unawaited(
+      DashboardApi.storage
+          .write(key: _sortKey, value: sort.name)
+          .catchError((_) {}),
+    );
   }
 
   void _setFlip(int seconds) {
@@ -296,11 +323,15 @@ class _DashboardPageState extends State<DashboardPage> {
         '$date  ${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
     final width = MediaQuery.sizeOf(context).width;
     final singleLine = wide && width >= 720;
+    final byReset = _accountSort == AccountSort.reset;
+    final title = _view == BoardView.accounts && byReset
+        ? _accountSort.label
+        : _view.title;
     final heading = Row(
       children: [
         Expanded(
           child: Text(
-            'OPS · ${_view.title.toUpperCase()}',
+            'OPS · ${title.toUpperCase()}',
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(
               fontWeight: FontWeight.w700,
@@ -337,7 +368,23 @@ class _DashboardPageState extends State<DashboardPage> {
                   borderRadius: BorderRadius.circular(3),
                 ),
               ),
-              child: FittedBox(fit: BoxFit.scaleDown, child: Text(view.short)),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(view.short),
+                    if (view == BoardView.accounts && byReset) ...[
+                      const SizedBox(width: 4),
+                      const Icon(
+                        Icons.schedule,
+                        size: 14,
+                        semanticLabel: 'Reset soonest',
+                      ),
+                    ],
+                  ],
+                ),
+              ),
             ),
           ),
       ],
@@ -391,6 +438,8 @@ class _DashboardPageState extends State<DashboardPage> {
                           onSelectServer: _connect,
                           flipSeconds: _flipSeconds,
                           onFlipChanged: _setFlip,
+                          accountSort: _accountSort,
+                          onSortChanged: _setAccountSort,
                         )
                       : _snapshot == null
                       ? Center(
@@ -401,6 +450,7 @@ class _DashboardPageState extends State<DashboardPage> {
                         )
                       : _view == BoardView.accounts
                       ? AccountBoard(
+                          sort: _accountSort,
                           accounts: accounts,
                           machines: machines,
                           now: _now,

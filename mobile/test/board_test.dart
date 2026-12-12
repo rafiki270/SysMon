@@ -2,12 +2,14 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nsd/nsd.dart' as nsd;
 import 'package:sysmon/account_board.dart';
 import 'package:sysmon/board.dart';
 import 'package:sysmon/dashboard_api.dart';
 import 'package:sysmon/dashboard_discovery.dart';
+import 'package:sysmon/main.dart';
 
 void main() {
   test(
@@ -228,10 +230,11 @@ void main() {
     expect(inside('claude', find.text('Fable')), findsOneWidget);
     expect(inside('claude', find.text('24%')), findsOneWidget);
     expect(inside('gemini', find.byType(Gauge)), findsOneWidget);
-    expect(inside('kimi', find.byType(Gauge)), findsNWidgets(2));
+    expect(inside('kimi', find.byType(Gauge)), findsNWidgets(3));
     expect(inside('kimi', find.text('Monthly')), findsOneWidget);
     expect(inside('kimi', find.text('5h')), findsOneWidget);
-    expect(inside('kimi', find.text('70% left')), findsOneWidget);
+    expect(inside('kimi', find.text('Monthly coding')), findsOneWidget);
+    expect(inside('kimi', find.text('70%')), findsOneWidget);
     expect(find.byType(LinearProgressIndicator), findsNothing);
     expect(find.textContaining('Opus'), findsNothing);
     expect(find.textContaining('Claude & GPT'), findsNothing);
@@ -247,9 +250,169 @@ void main() {
       tester.getTopLeft(tile('claude')).dy,
       tester.getTopLeft(tile('codex')).dy,
     );
-    expect(
-      tester.getTopLeft(tile('glm')).dy,
-      lessThan(tester.getBottomLeft(tile('kimi')).dy),
+    expect(tester.getSize(tile('kimi')), tester.getSize(tile('claude')));
+  });
+
+  testWidgets('1c expands history across phones and highlights core count', (
+    tester,
+  ) async {
+    final chart = find.byWidgetPredicate(
+      (w) => w is CustomPaint && w.painter is Spark,
     );
+    for (final width in [320.0, 390.0, 440.0, 670.0]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: width,
+              child: BoardGrid(
+                view: BoardView.numerals,
+                wide: false,
+                items: const [
+                  MachineTile({
+                    'id': 'one',
+                    'os': 'LINUX',
+                    'cores': 32,
+                    'distro': 'ubuntu',
+                  }, BoardView.numerals),
+                  MachineTile({
+                    'id': 'two',
+                    'os': 'LINUX',
+                    'distro': 'debian',
+                  }, BoardView.numerals),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      final rect = tester.getRect(chart.first);
+      expect(rect.height, greaterThanOrEqualTo(60));
+      final memory = tester.getRect(find.text('MEM').first);
+      if (width < 520) {
+        expect(rect.width, width - 36);
+        expect(rect.bottom, lessThan(memory.top));
+      } else {
+        expect(rect.width, greaterThan(300));
+        expect(rect.right, lessThan(memory.left));
+      }
+      final icons = tester.widgetList<Image>(find.byType(Image));
+      expect(icons.map((i) => i.semanticLabel), ['Ubuntu', 'Linux']);
+      final count = tester.widget<Text>(find.text('32 cores'));
+      final number = (count.textSpan! as TextSpan).children!.first as TextSpan;
+      expect(number.style!.fontWeight, FontWeight.w700);
+      expect(number.style!.fontSize, greaterThan(count.style!.fontSize!));
+    }
+  });
+
+  testWidgets(
+    'reset order follows visible future quotas and keeps ties stable',
+    (tester) async {
+      final start = DateTime.utc(2026);
+      Json quota(String label, int minutes) => {
+        'label': label,
+        'used': 0,
+        'resetAt': start.add(Duration(minutes: minutes)).millisecondsSinceEpoch,
+      };
+      final accounts = <Json>[
+        {'id': 'auth', 'vendor': 'Claude', 'status': 'auth'},
+        {
+          'id': 'kimi',
+          'vendor': 'Kimi',
+          'windows': [
+            quota('Monthly', 90),
+            quota('5h', 3),
+            quota('month_code', 40),
+          ],
+        },
+        {
+          'id': 'gemini',
+          'vendor': 'Gemini',
+          'windows': [quota('Google', 12), quota('Claude & GPT', 1)],
+        },
+        {
+          'id': 'claude',
+          'vendor': 'Claude',
+          'windows': [
+            quota('Weekly', 60),
+            quota('Fable', 20),
+            quota('Opus', 1),
+          ],
+        },
+        {
+          'id': 'codex',
+          'vendor': 'Codex',
+          'windows': [quota('Weekly', 12), quota('5h', -5)],
+        },
+        {
+          'id': 'other',
+          'vendor': 'Other',
+          'windows': [quota('Daily', 0)],
+        },
+      ];
+      Future<void> render(int minutes) => tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: AccountBoard(
+              accounts: accounts,
+              machines: const [],
+              sort: AccountSort.reset,
+              now: start.add(Duration(minutes: minutes)),
+            ),
+          ),
+        ),
+      );
+      Iterable<Object?> order() => tester
+          .widgetList<AccountTile>(find.byType(AccountTile))
+          .map((tile) => tile.data['id']);
+      Finder card(String id) =>
+          find.byWidgetPredicate((w) => w is AccountTile && w.data['id'] == id);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      for (final width in [440.0, 820.0, 1280.0]) {
+        tester.view.physicalSize = Size(width, 1300);
+        await render(0);
+        expect(order(), ['kimi', 'codex', 'gemini', 'claude', 'auth', 'other']);
+        final small = tester.getSize(card('codex')).width;
+        expect(tester.getSize(card('auth')).width, closeTo(small, .01));
+        expect(tester.getSize(card('claude')).width, closeTo(small, .01));
+        expect(tester.getSize(card('kimi')).width, greaterThan(small * 2));
+        await render(3);
+        expect(order(), ['codex', 'gemini', 'claude', 'kimi', 'auth', 'other']);
+        expect(
+          tester.getTopLeft(card('auth')).dy,
+          greaterThanOrEqualTo(tester.getTopLeft(card('kimi')).dy),
+        );
+        await render(41);
+        expect(order(), ['claude', 'kimi', 'codex', 'gemini', 'auth', 'other']);
+      }
+    },
+  );
+
+  testWidgets('Settings and tapping the selected AI tab share a saved sort', (
+    tester,
+  ) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    await tester.pumpWidget(const SysMon());
+    await tester.pumpAndSettle();
+    expect(find.text('Provider order'), findsOneWidget);
+    await tester.tap(find.text('Provider order'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Reset soonest').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('AI'));
+    await tester.pumpAndSettle();
+    expect(find.text('OPS · RESET SOONEST'), findsOneWidget);
+    await tester.tap(find.text('AI'));
+    await tester.pumpAndSettle();
+    expect(find.text('OPS · AI ACCOUNTS'), findsOneWidget);
+    await tester.tap(find.text('AI'));
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(const SysMon());
+    await tester.pumpAndSettle();
+    expect(find.text('Reset soonest'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 }

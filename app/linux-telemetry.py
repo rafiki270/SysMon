@@ -1,6 +1,7 @@
 """Collect Linux host telemetry over SSH using the system Python."""
 import json
 import os
+import platform
 import re
 import subprocess
 import time
@@ -62,7 +63,12 @@ def collect():
     disk = os.statvfs("/")
     top = command(["/bin/ps", "-A", "-o", "pcpu=,comm=", "--sort=-pcpu"]).splitlines()
     process = top[0].strip().split(maxsplit=1) if top else []
+    try:
+        distro = platform.freedesktop_os_release()["ID"]
+    except (AttributeError, OSError):
+        distro = None
     return {
+        **({"distro": distro} if distro else {}),
         "cores": os.cpu_count(),
         "cpu": cpu,
         "gpu": gpu,

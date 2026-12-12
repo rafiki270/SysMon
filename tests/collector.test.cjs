@@ -8,8 +8,18 @@ const { EventEmitter } = require('node:events');
 const {
   machine, accounts, claude, claudeCli, kimi, codex, grok, antigravity, glm, muse,
   kimiWindows, codexWindows, claudeUsageWindows, grokWindows, antigravitySummaryWindows, antigravityModelWindows, glmWindows, museWindows, decodeGoKeyring,
-  parseNvidia, parseIoreg, rc6Busy,
+  parseNvidia, parseIoreg, rc6Busy, linuxDistro,
 } = require('../app/collector.cjs');
+
+test('Linux uses the distribution ID, not its parent or display name', () => {
+  assert.strictEqual(linuxDistro(() => 'NAME="Ubuntu"\nID="ubuntu"\n'), 'ubuntu');
+  assert.strictEqual(linuxDistro(() => 'ID_LIKE=ubuntu\nID=linuxmint\n'), 'linuxmint');
+  assert.strictEqual(linuxDistro(file => {
+    if (file === '/etc/os-release') throw new Error('unavailable');
+    return 'ID=debian';
+  }), 'debian');
+  assert.strictEqual(linuxDistro(() => 'NAME=Ubuntu'), undefined);
+});
 
 test('kimiWindows maps all three live schema shapes; malformed never becomes 0', () => {
   const w = kimiWindows({

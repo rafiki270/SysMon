@@ -66,6 +66,9 @@
     return img;
   }
   function computerIcon(m) {
+    if (m.os === 'UBUNTU' || (m.os === 'LINUX' && m.distro === 'ubuntu')) {
+      return icon('ubuntu', 'Ubuntu', 'computer-icon');
+    }
     return icon({ WINDOWS: 'windows', MAC: 'apple', LINUX: 'linux' }[m.os] || 'computer', m.os, 'computer-icon');
   }
   // Every machine is named beside its OS icon so multiple Macs / Linux / Windows hosts are unmistakable.
@@ -646,7 +649,12 @@
     setText(row, 'vramPct', hasVram ? `VRAM ${F.pct(m.vram)}%` : '');
     setColor(row, 'vramPct', hasVram ? F.colorFor(m.vram) : '');
     setText(row, 'vramGB', hasVram ? `${F.fmtGB(m.vramUsed)} / ${F.fmtGB(m.vramTotal)} GB` : '');
-    setText(row, 'cores', m.cores ? `${m.cores} cores${m.load != null ? ` · load ${Number(m.load).toFixed(1)}` : ''}` : '');
+    const cores = f(row, 'cores');
+    if (cores) {
+      const load = m.load != null ? ` · load ${Number(m.load).toFixed(1)}` : '';
+      if (m.cores) cores.replaceChildren(el('strong', 'core-count', m.cores), ' cores' + load);
+      else cores.replaceChildren();
+    }
     const bar = f(row, 'cpuBar');
     if (bar) { bar.style.width = `${F.clamp(cpu ?? 0)}%`; bar.style.background = F.colorFor(cpu); }
     const mem = F.pct(m.mem), disk = F.pct(m.disk);
@@ -832,7 +840,7 @@
     [settings, state] = await Promise.all([window.sysmon.settings(), window.sysmon.snapshot()]);
     window.sysmon.onUpdate(s => {
       const signature = v => layout === 'accounts' ? JSON.stringify([v.accounts.map(a => [a.id, a.label]), !!v.usage])
-        : JSON.stringify(v.machines.map(m => m.id));
+        : JSON.stringify(v.machines.map(m => [m.id, m.os, m.distro]));
       const rebuild = layout !== 'settings' && signature(state) !== signature(s);
       state = s;
       if (rebuild) applyLayout(layout);

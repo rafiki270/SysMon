@@ -22,6 +22,15 @@ test('ten machines and nine deduplicated AI accounts; no git/CI state', () => {
   assert.strictEqual(m.state.ci, undefined);
 });
 
+test('a reported distro overrides the configured value for older daemons', () => {
+  const monitor = new Monitor();
+  const host = hosts.find(h => h.id === 'umac');
+  monitor.applyMetrics(host, { os: 'LINUX' });
+  assert.strictEqual(monitor.machine(host.id).distro, 'ubuntu');
+  monitor.applyMetrics(host, { os: 'LINUX', distro: 'debian' });
+  assert.strictEqual(monitor.machine(host.id).distro, 'debian');
+});
+
 test('applyMetrics stores real values and daemon history; never fabricates', () => {
   const m = new Monitor();
   const host = hosts.find((h) => h.id === 'dictator');
