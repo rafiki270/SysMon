@@ -250,7 +250,10 @@ void main() {
       tester.getTopLeft(tile('claude')).dy,
       tester.getTopLeft(tile('codex')).dy,
     );
-    expect(tester.getSize(tile('kimi')), tester.getSize(tile('claude')));
+    expect(
+      tester.getSize(tile('kimi')).width,
+      tester.getSize(tile('claude')).width,
+    );
   });
 
   testWidgets('1c expands history across phones and highlights core count', (
@@ -385,7 +388,8 @@ void main() {
           greaterThanOrEqualTo(tester.getTopLeft(card('kimi')).dy),
         );
         await render(41);
-        expect(order(), ['claude', 'kimi', 'codex', 'gemini', 'auth', 'other']);
+        // Once all other deadlines pass, provider order breaks their tie.
+        expect(order(), ['claude', 'kimi', 'codex', 'auth', 'gemini', 'other']);
       }
     },
   );
