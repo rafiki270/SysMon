@@ -11,9 +11,20 @@
 'use strict';
 const http = require('node:http');
 const crypto = require('node:crypto');
-const { StreamableHTTPServerTransport } = require('@modelcontextprotocol/sdk/server/streamableHttp.js');
-const { isInitializeRequest } = require('@modelcontextprotocol/sdk/types.js');
-const { createMcpServer } = require('./registry.cjs');
+
+// Lazy-load the MCP SDK and Zod registry only on the first authenticated MCP
+// session so idle servers avoid ~30 MB of unused heap/RSS at startup.
+let mcpSdk = null;
+function loadMcpSdk() {
+  if (!mcpSdk) {
+    mcpSdk = {
+      StreamableHTTPServerTransport: require('@modelcontextprotocol/sdk/server/streamableHttp.js').StreamableHTTPServerTransport,
+      isInitializeRequest: require('@modelcontextprotocol/sdk/types.js').isInitializeRequest,
+      createMcpServer: require('./registry.cjs').createMcpServer,
+    };
+  }
+  return mcpSdk;
+}
 
 const MCP_PATH = '/mcp';
 const MAX_BODY_BYTES = 5 * 1024 * 1024;
@@ -89,6 +100,7 @@ class McpHttpServer {
       existing.lastTouched = Date.now();
       transport = existing.transport;
     } else {
+      const { StreamableHTTPServerTransport, isInitializeRequest, createMcpServer } = loadMcpSdk();
       if (req.method !== 'POST' || !isInitializeRequest(body)) return rpcError(res, 400, -32600, 'Expected an initialize request for a new session');
       // Count in-flight initializations against the cap: concurrent
       // initialize requests must not all pass the sessions.size check before
