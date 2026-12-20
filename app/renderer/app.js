@@ -36,11 +36,17 @@
     'dictator-Muse': 8,
   };
 
-  let settings = { layout: 'radial', machineLayout: 'radial', flipSeconds: 5, displayId: null };
+  let settings = { layout: 'radial', machineLayout: 'radial', flipSeconds: 5, displayId: null, machineOrder: [] };
   let state = null;
   let layout = 'radial';
   let hovered = false;
   let lastFlipAt = Date.now();
+  let customMachineOrder = [];
+  let lastServerMachineOrderKey = '';
+  let savingMachineOrder = 0;
+  let draggingId = null;
+  let pendingRebuild = false;
+  let renderedMachineSignature = '';
 
   function el(tag, cls, text) {
     const e = document.createElement(tag);
@@ -63,6 +69,7 @@
     img.alt = '';
     img.title = label;
     img.dataset.icon = name;
+    img.draggable = false;
     return img;
   }
   function computerIcon(m) {
@@ -299,13 +306,112 @@
 
   /* ---------- layout assembly ---------- */
 
+  function syncServerMachineOrder(s) {
+    if (!s || !Array.isArray(s.machineOrder) || !s.machineOrder.length) return;
+    const key = JSON.stringify(s.machineOrder);
+    if (savingMachineOrder > 0 || key === lastServerMachineOrderKey) return;
+    lastServerMachineOrderKey = key;
+    customMachineOrder = s.machineOrder.slice();
+    settings.machineOrder = customMachineOrder.slice();
+  }
+
+  function orderedMachines(s = state, now = Date.now()) {
+    return F.orderMachines(s ? s.machines : [], customMachineOrder, now);
+  }
+
+  function machineSignature(s = state, now = Date.now()) {
+    const ordered = orderedMachines(s, now);
+    return JSON.stringify(ordered.map(m => [m.id, m.os, m.distro, F.isMachineUnavailable(m, now)]));
+  }
+
+  function moveMachineToIndex(fromId, targetIndex) {
+    if (!state || !fromId) return;
+    const now = Date.now();
+    const nextOrder = F.reorderMachineOrder(state.machines, customMachineOrder, fromId, targetIndex, now);
+    if (JSON.stringify(nextOrder) === JSON.stringify(customMachineOrder)) return;
+    customMachineOrder = nextOrder;
+    settings.machineOrder = nextOrder;
+    lastServerMachineOrderKey = JSON.stringify(nextOrder);
+    lastFlipAt = now;
+    applyLayout(layout);
+    savingMachineOrder++;
+    Promise.allSettled([
+      window.sysmon.updateSettings({ machineOrder: nextOrder }),
+      window.sysmon.changeAccount({ action: 'machineOrder', order: nextOrder }),
+    ]).finally(() => {
+      savingMachineOrder = Math.max(0, savingMachineOrder - 1);
+    });
+  }
+
+  function clearDragFeedback(section) {
+    for (const node of section.querySelectorAll('.dragging, .drag-over')) {
+      node.classList.remove('dragging', 'drag-over');
+    }
+  }
+
+  function attachMachineDrag(section, card, machine, index, ordered) {
+    card.draggable = true;
+    card.dataset.displayIndex = String(index);
+    card.addEventListener('dragstart', (e) => {
+      draggingId = machine.id;
+      lastFlipAt = Date.now();
+      card.classList.add('dragging');
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', machine.id);
+      }
+    });
+    card.addEventListener('dragover', (e) => {
+      if (!draggingId) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+      const now = Date.now();
+      const dragged = ordered.find(m => m.id === draggingId);
+      if (!dragged) return;
+      const bucket = F.isMachineUnavailable(dragged, now);
+      const groupIndices = [];
+      ordered.forEach((m, i) => {
+        if (F.isMachineUnavailable(m, now) === bucket) groupIndices.push(i);
+      });
+      if (groupIndices.length < 2) return;
+      const targetIdx = F.clamp(index, groupIndices[0], groupIndices[groupIndices.length - 1]);
+      for (const node of section.querySelectorAll('.drag-over')) node.classList.remove('drag-over');
+      const targetCard = section.querySelector(`[data-display-index="${targetIdx}"]`);
+      if (targetCard && targetCard.dataset.m !== draggingId) targetCard.classList.add('drag-over');
+    });
+    card.addEventListener('dragleave', (e) => {
+      if (!card.contains(e.relatedTarget)) card.classList.remove('drag-over');
+    });
+    card.addEventListener('drop', (e) => {
+      e.preventDefault();
+      const sourceId = draggingId || e.dataTransfer?.getData('text/plain');
+      clearDragFeedback(section);
+      draggingId = null;
+      pendingRebuild = false;
+      if (sourceId && sourceId !== machine.id) moveMachineToIndex(sourceId, index);
+    });
+    card.addEventListener('dragend', () => {
+      clearDragFeedback(section);
+      draggingId = null;
+      lastFlipAt = Date.now();
+      if (pendingRebuild) {
+        pendingRebuild = false;
+        applyLayout(layout);
+      }
+    });
+  }
+
   function machineGrid(className, columns, render) {
+    const now = Date.now();
+    const ordered = orderedMachines(state, now);
+    renderedMachineSignature = machineSignature(state, now);
     const section = el('section', className);
-    const rows = Math.max(1, Math.ceil(state.machines.length / columns));
+    const rows = Math.max(1, Math.ceil(ordered.length / columns));
     section.style.setProperty('--machine-rows', rows);
-    state.machines.forEach((machine, index) => {
+    ordered.forEach((machine, index) => {
       const card = render(machine);
       card.classList.toggle('last-row', index >= (rows - 1) * columns);
+      attachMachineDrag(section, card, machine, index, ordered);
       section.append(card);
     });
     board.append(section);
@@ -629,7 +735,11 @@
   function patchMachine(m) {
     const row = board.querySelector(`[data-m="${m.id}"]`);
     if (!row) return;
-    row.classList.toggle('dimmed', m.status === 'stale' || (m.status === 'offline' && m.sampledAt != null));
+    const now = Date.now();
+    const greyed = F.isMachineGreyedOut(m, now);
+    row.classList.toggle('unavailable', greyed);
+    row.classList.toggle('dimmed', !greyed && m.status === 'stale');
+    row.dataset.unavailable = F.isMachineUnavailable(m, now) ? '1' : '0';
     setText(row, 'host', hostLine(m));
     const upNow = m.uptime != null && m.status === 'live' ? m.uptime + (Date.now() - m.sampledAt) / 1000 : m.uptime;
     setText(row, 'up', m.uptime != null ? `up ${F.fmtUptime(upNow)}` : 'up —');
@@ -805,19 +915,29 @@
           rst.textContent = scd ? `· ${scd}` : '';
         }
       }
+      const now = Date.now();
+      if (MACHINE_LAYOUTS.includes(layout) && !draggingId && machineSignature(state, now) !== renderedMachineSignature) {
+        applyLayout(layout);
+        return;
+      }
       for (const m of state.machines) {
         const row = board.querySelector(`[data-m="${m.id}"]`);
-        if (!row || m.uptime == null) continue;
-        const upNow = m.status === 'live' ? m.uptime + (Date.now() - m.sampledAt) / 1000 : m.uptime;
-        setText(row, 'up', `up ${F.fmtUptime(upNow)}`);
+        if (!row) continue;
+        if (m.uptime != null) {
+          const upNow = m.status === 'live' ? m.uptime + (now - m.sampledAt) / 1000 : m.uptime;
+          setText(row, 'up', `up ${F.fmtUptime(upNow)}`);
+        }
         if (m.status === 'stale') patchBadge(row, 'stale', m);
+        const greyed = F.isMachineGreyedOut(m, now);
+        row.classList.toggle('unavailable', greyed);
+        row.classList.toggle('dimmed', !greyed && m.status === 'stale');
       }
     }
   }
 
   function checkAutoFlip() {
     const sec = Number(settings.flipSeconds) || 0;
-    if (hovered || layout === 'settings' || sec <= 0 || !state) {
+    if (hovered || draggingId || layout === 'settings' || sec <= 0 || !state) {
       lastFlipAt = Date.now();
       return;
     }
@@ -844,13 +964,21 @@
   async function boot() {
     bindHoverTracking();
     [settings, state] = await Promise.all([window.sysmon.settings(), window.sysmon.snapshot()]);
+    customMachineOrder = Array.isArray(settings.machineOrder) ? settings.machineOrder.slice() : [];
+    syncServerMachineOrder(state);
     window.sysmon.onUpdate(s => {
-      const signature = v => layout === 'accounts' ? JSON.stringify([v.accounts.map(a => [a.id, a.label, a.host, a.hosts, a.status === 'auth']), !!v.usage])
-        : JSON.stringify(v.machines.map(m => [m.id, m.os, m.distro]));
-      const rebuild = layout !== 'settings' && signature(state) !== signature(s);
+      syncServerMachineOrder(s);
+      const accountSignature = v => JSON.stringify([v.accounts.map(a => [a.id, a.label, a.host, a.hosts, a.status === 'auth']), !!v.usage]);
+      const rebuild = layout === 'accounts'
+        ? accountSignature(state) !== accountSignature(s)
+        : MACHINE_LAYOUTS.includes(layout) && renderedMachineSignature !== machineSignature(s);
       state = s;
-      if (rebuild) applyLayout(layout);
-      else patch();
+      if (rebuild) {
+        if (draggingId) pendingRebuild = true;
+        else applyLayout(layout);
+      } else {
+        patch();
+      }
       f(board, 'serverSettings')?.syncServers().catch(() => {});
     });
     lastFlipAt = Date.now();

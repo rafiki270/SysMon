@@ -10,7 +10,7 @@ const legacyAccounts = {
 };
 const defaultManual = Object.entries(legacyAccounts).flatMap(([host, names]) =>
   names.map(vendor => ({ id: host + '-' + vendor, host, vendor, enabled: true })));
-const defaultConfig = () => ({ manual: defaultManual.map(a => ({ ...a })), overrides: {}, t3Enabled: true, collecting: true });
+const defaultConfig = () => ({ manual: defaultManual.map(a => ({ ...a })), overrides: {}, t3Enabled: true, collecting: true, machineOrder: [] });
 const labelFor = v => typeof v === 'string' ? v.trim().slice(0, 80) : '';
 
 class AccountConfig {
@@ -31,6 +31,7 @@ class AccountConfig {
       }
       this.config.t3Enabled = data.t3Enabled !== false;
       this.config.collecting = data.collecting !== false;
+      this.config.machineOrder = this.normalizeMachineOrder(data.machineOrder);
       for (const link of Array.isArray(data.kimiLinks) ? data.kimiLinks : []) {
         if (!link || typeof link.identity !== 'string' || !/^[a-f0-9]{64}$/.test(link.identity)) continue;
         this.kimiLinks.set(link.identity, {
@@ -44,6 +45,17 @@ class AccountConfig {
   }
   validManual(host, vendor) {
     return this.hosts.some(h => h.id === host) && vendors.includes(vendor);
+  }
+  normalizeMachineOrder(order) {
+    if (!Array.isArray(order)) return [];
+    const seen = new Set();
+    const out = [];
+    for (const id of order) {
+      if (typeof id !== 'string' || seen.has(id) || !this.hosts.some(h => h.id === id)) continue;
+      seen.add(id);
+      out.push(id);
+    }
+    return out;
   }
   manual(host, vendor, label, enabled = true) {
     return { id: host + '-' + vendor, host, vendor, enabled, ...(labelFor(label) ? { label: labelFor(label) } : {}) };
@@ -86,6 +98,10 @@ class AccountConfig {
       case 'remove':
         if (!next.manual.some(a => a.id === change.id)) throw new Error('Only manually configured accounts can be removed');
         next.manual = next.manual.filter(a => a.id !== change.id);
+        break;
+      case 'machineOrder':
+        if (!Array.isArray(change.order)) throw new Error('Machine order must be a list of host IDs');
+        next.machineOrder = this.normalizeMachineOrder(change.order);
         break;
       default:
         throw new Error('Unknown configuration change');

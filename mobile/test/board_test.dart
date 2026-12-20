@@ -433,4 +433,292 @@ void main() {
     expect(find.text('Reset soonest'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  test('unavailable and >=15m stale machines sort below and reorder cleanly', () {
+    final now = DateTime.utc(2026, 12, 20, 12, 0);
+    final machines = <Json>[
+      {'id': 'offline', 'status': 'offline', 'sampledAt': null},
+      {
+        'id': 'live',
+        'status': 'live',
+        'sampledAt': now.millisecondsSinceEpoch,
+      },
+      {
+        'id': 'stale14',
+        'status': 'stale',
+        'lastSuccessAt': now
+            .subtract(const Duration(minutes: 14))
+            .millisecondsSinceEpoch,
+      },
+      {
+        'id': 'stale15',
+        'status': 'stale',
+        'lastSuccessAt': now
+            .subtract(const Duration(minutes: 15))
+            .millisecondsSinceEpoch,
+      },
+      {
+        'id': 'live2',
+        'status': 'live',
+        'sampledAt': now.millisecondsSinceEpoch,
+      },
+    ];
+    expect(isMachineUnavailable(machines[0], now), isTrue);
+    expect(isMachineUnavailable(machines[1], now), isFalse);
+    expect(isMachineUnavailable(machines[2], now), isFalse);
+    expect(isMachineUnavailable(machines[3], now), isTrue);
+    expect(
+      orderedMachines(machines, const [], now).map((m) => m['id']),
+      ['live', 'stale14', 'live2', 'offline', 'stale15'],
+    );
+
+    // Reorder within active group
+    final movedActive = reorderMachineOrder(machines, const [], 'live2', 0, now);
+    expect(
+      orderedMachines(machines, movedActive, now).map((m) => m['id']),
+      ['live2', 'live', 'stale14', 'offline', 'stale15'],
+    );
+
+    // Attempting to drag an unavailable machine above active machines keeps it
+    // below active machines (clamped to the top of the unavailable group).
+    final movedUnavailable = reorderMachineOrder(
+      machines,
+      movedActive,
+      'stale15',
+      0,
+      now,
+    );
+    expect(
+      orderedMachines(machines, movedUnavailable, now).map((m) => m['id']),
+      ['live2', 'live', 'stale14', 'stale15', 'offline'],
+    );
+  });
+
+  testWidgets('MachineTile greys out offline and >=15m stale machines', (
+    tester,
+  ) async {
+    final now = DateTime.utc(2026, 12, 20, 12, 0);
+    final liveTile = MachineTile(
+      {
+        'id': 'dictator',
+        'name': 'dictator',
+        'status': 'live',
+        'sampledAt': now.millisecondsSinceEpoch,
+      },
+      BoardView.radial,
+      now: now,
+    );
+    final briefStaleTile = MachineTile(
+      {
+        'id': 'minis',
+        'name': 'Minis',
+        'status': 'stale',
+        'lastSuccessAt': now
+            .subtract(const Duration(minutes: 5))
+            .millisecondsSinceEpoch,
+      },
+      BoardView.radial,
+      now: now,
+    );
+    final oldStaleTile = MachineTile(
+      {
+        'id': 'maxis',
+        'name': 'Maxis',
+        'status': 'stale',
+        'lastSuccessAt': now
+            .subtract(const Duration(minutes: 16))
+            .millisecondsSinceEpoch,
+      },
+      BoardView.radial,
+      now: now,
+    );
+    final offlineTile = MachineTile(
+      {'id': 'rog', 'name': 'ROG Ally', 'status': 'offline', 'sampledAt': null},
+      BoardView.radial,
+      now: now,
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ListView(
+            children: [liveTile, briefStaleTile, oldStaleTile, offlineTile],
+          ),
+        ),
+      ),
+    );
+    Finder filterIn(String id) => find.descendant(
+      of: find.byWidgetPredicate(
+        (w) => w is MachineTile && w.data['id'] == id,
+      ),
+      matching: find.byType(ColorFiltered),
+    );
+    expect(filterIn('dictator'), findsNothing);
+    expect(filterIn('minis'), findsNothing);
+    expect(filterIn('maxis'), findsOneWidget);
+    expect(filterIn('rog'), findsOneWidget);
+  });
+
+  testWidgets(
+    'portrait BoardGrid supports long-press drag reordering up and down',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(440, 1200);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+
+      final now = DateTime.utc(2026, 12, 20, 12, 0);
+      final machines = <Json>[
+        {'id': 'a', 'name': 'Alpha', 'status': 'live', 'sampledAt': now.millisecondsSinceEpoch},
+        {'id': 'b', 'name': 'Beta', 'status': 'live', 'sampledAt': now.millisecondsSinceEpoch},
+        {'id': 'c', 'name': 'Gamma', 'status': 'live', 'sampledAt': now.millisecondsSinceEpoch},
+      ];
+      var order = <String>['a', 'b', 'c'];
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: StatefulBuilder(
+              builder: (context, setState) {
+                final displayed = orderedMachines(machines, order, now);
+                return BoardGrid(
+                  view: BoardView.radial,
+                  wide: false,
+                  onReorder: (oldIndex, newIndex) {
+                    setState(() {
+                      order = reorderMachineOrder(
+                        machines,
+                        order,
+                        displayed[oldIndex]['id'] as String,
+                        newIndex,
+                        now,
+                      );
+                    });
+                  },
+                  items: [
+                    for (final m in displayed)
+                      MachineTile(
+                        m,
+                        BoardView.radial,
+                        now: now,
+                        key: ValueKey('${m['id']}'),
+                      ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ),
+      );
+
+      Finder tile(String id) => find.byWidgetPredicate(
+        (w) => w is MachineTile && w.data['id'] == id,
+      );
+      Future<void> longPressDrag(Offset from, Offset to) async {
+        final gesture = await tester.startGesture(from);
+        await tester.pump(const Duration(milliseconds: 600));
+        const steps = 12;
+        final delta = (to - from) / steps.toDouble();
+        for (var i = 0; i < steps; i++) {
+          await gesture.moveBy(delta);
+          await tester.pump(const Duration(milliseconds: 40));
+        }
+        await tester.pumpAndSettle();
+        await gesture.up();
+        await tester.pumpAndSettle();
+      }
+
+      final startDown = tester.getCenter(tile('a'));
+      final endDown = Offset(
+        startDown.dx,
+        tester.getBottomLeft(tile('c')).dy + 40,
+      );
+      await longPressDrag(startDown, endDown);
+
+      expect(order, ['b', 'c', 'a']);
+      expect(
+        tester.getTopLeft(find.text('BETA')).dy,
+        lessThan(tester.getTopLeft(find.text('ALPHA')).dy),
+      );
+
+      // Drag the bottom item back up to the top.
+      final startUp = tester.getCenter(tile('a'));
+      final endUp = Offset(startUp.dx, tester.getTopLeft(tile('b')).dy);
+      await longPressDrag(startUp, endUp);
+
+      expect(order, ['a', 'b', 'c']);
+      expect(
+        tester.getTopLeft(find.text('ALPHA')).dy,
+        lessThan(tester.getTopLeft(find.text('BETA')).dy),
+      );
+    },
+  );
+
+  testWidgets(
+    'landscape BoardGrid supports long-press drag reordering across grid cells',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1000, 600);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+
+      final now = DateTime.utc(2026, 12, 20, 12, 0);
+      final machines = <Json>[
+        {'id': 'a', 'name': 'Alpha', 'status': 'live', 'sampledAt': now.millisecondsSinceEpoch},
+        {'id': 'b', 'name': 'Beta', 'status': 'live', 'sampledAt': now.millisecondsSinceEpoch},
+      ];
+      var order = <String>['a', 'b'];
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: StatefulBuilder(
+              builder: (context, setState) {
+                final displayed = orderedMachines(machines, order, now);
+                return BoardGrid(
+                  view: BoardView.radial,
+                  wide: true,
+                  onReorder: (oldIndex, newIndex) {
+                    setState(() {
+                      order = reorderMachineOrder(
+                        machines,
+                        order,
+                        displayed[oldIndex]['id'] as String,
+                        newIndex,
+                        now,
+                      );
+                    });
+                  },
+                  items: [
+                    for (final m in displayed)
+                      MachineTile(
+                        m,
+                        BoardView.radial,
+                        now: now,
+                        key: ValueKey(m['id']),
+                      ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ),
+      );
+
+      final firstCenter = tester.getCenter(find.text('ALPHA'));
+      final secondCenter = tester.getCenter(find.text('BETA'));
+      final gesture = await tester.startGesture(firstCenter);
+      await tester.pump(const Duration(milliseconds: 600));
+      await gesture.moveTo(secondCenter);
+      await tester.pumpAndSettle();
+      await gesture.up();
+      await tester.pumpAndSettle();
+
+      expect(order, ['b', 'a']);
+      expect(
+        tester.getTopLeft(find.text('BETA')).dx,
+        lessThan(tester.getTopLeft(find.text('ALPHA')).dx),
+      );
+    },
+  );
 }

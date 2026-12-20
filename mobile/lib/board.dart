@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'dashboard_api.dart';
 
@@ -61,17 +62,130 @@ Color quotaColor(num? value) => value == null
 double? fill(dynamic value) =>
     value is num ? value.clamp(0, 100).toDouble() / 100 : null;
 
+const unavailableSortAfter = Duration(minutes: 15);
+
+const _grayscale = ColorFilter.matrix(<double>[
+  0.2126, 0.7152, 0.0722, 0, 0,
+  0.2126, 0.7152, 0.0722, 0, 0,
+  0.2126, 0.7152, 0.0722, 0, 0,
+  0, 0, 0, 1, 0,
+]);
+
+int? machineLastSeenMs(Json machine) {
+  final lastSuccess = machine['lastSuccessAt'];
+  if (lastSuccess is num && lastSuccess.isFinite) return lastSuccess.toInt();
+  final sampled = machine['sampledAt'];
+  if (sampled is num && sampled.isFinite) return sampled.toInt();
+  return null;
+}
+
+bool isMachineUnavailable(Json machine, DateTime now) {
+  final status = machine['status'] as String? ?? 'connecting';
+  if (status == 'live' || status == 'connecting') return false;
+  final lastSeen = machineLastSeenMs(machine);
+  if (lastSeen == null) return status == 'offline' || status == 'unavailable';
+  return now.millisecondsSinceEpoch - lastSeen >=
+      unavailableSortAfter.inMilliseconds;
+}
+
+bool isMachineGreyedOut(Json machine, DateTime now) {
+  final status = machine['status'] as String? ?? 'connecting';
+  return status == 'offline' ||
+      status == 'unavailable' ||
+      isMachineUnavailable(machine, now);
+}
+
+List<String> canonicalMachineOrder(
+  List<Json> machines,
+  List<String> customOrder,
+) {
+  final ids = [
+    for (final machine in machines)
+      if (machine['id'] is String && (machine['id'] as String).isNotEmpty)
+        machine['id'] as String,
+  ];
+  final known = ids.toSet();
+  final seen = <String>{};
+  final ordered = <String>[];
+  for (final id in customOrder) {
+    if (known.contains(id) && seen.add(id)) ordered.add(id);
+  }
+  for (final id in ids) {
+    if (seen.add(id)) ordered.add(id);
+  }
+  return ordered;
+}
+
+List<Json> orderedMachines(
+  List<Json> machines,
+  List<String> customOrder,
+  DateTime now,
+) {
+  final canonical = canonicalMachineOrder(machines, customOrder);
+  final rank = {for (var i = 0; i < canonical.length; i++) canonical[i]: i};
+  final indexed = machines.indexed.toList()
+    ..sort((a, b) {
+      final ua = isMachineUnavailable(a.$2, now) ? 1 : 0;
+      final ub = isMachineUnavailable(b.$2, now) ? 1 : 0;
+      if (ua != ub) return ua.compareTo(ub);
+      final ra = rank[a.$2['id']] ?? (canonical.length + a.$1);
+      final rb = rank[b.$2['id']] ?? (canonical.length + b.$1);
+      return ra.compareTo(rb);
+    });
+  return [for (final entry in indexed) entry.$2];
+}
+
+List<String> reorderMachineOrder(
+  List<Json> machines,
+  List<String> customOrder,
+  String movedId,
+  int targetDisplayIndex,
+  DateTime now,
+) {
+  final canonical = canonicalMachineOrder(machines, customOrder);
+  final displayed = orderedMachines(machines, canonical, now);
+  final movedIndex = displayed.indexWhere((m) => m['id'] == movedId);
+  if (movedIndex == -1) return canonical;
+  final bucket = isMachineUnavailable(displayed[movedIndex], now);
+  final groupIds = [
+    for (final m in displayed)
+      if (isMachineUnavailable(m, now) == bucket && m['id'] is String)
+        m['id'] as String,
+  ];
+  final groupOffset = bucket ? displayed.length - groupIds.length : 0;
+  final fromInGroup = groupIds.indexOf(movedId);
+  if (fromInGroup == -1 || groupIds.length < 2) return canonical;
+  final clampedTarget = (targetDisplayIndex - groupOffset).clamp(
+    0,
+    groupIds.length - 1,
+  );
+  if (clampedTarget == fromInGroup) return canonical;
+  final nextGroup = List<String>.of(groupIds);
+  final item = nextGroup.removeAt(fromInGroup);
+  nextGroup.insert(clampedTarget, item);
+  final groupSet = groupIds.toSet();
+  var cursor = 0;
+  return [
+    for (final id in canonical)
+      groupSet.contains(id) ? nextGroup[cursor++] : id,
+  ];
+}
+
 class BoardGrid extends StatelessWidget {
   const BoardGrid({
     super.key,
     required this.view,
     required this.wide,
     required this.items,
+    this.onReorder,
+    this.onDragStateChanged,
   });
 
   final BoardView view;
   final bool wide;
   final List<Widget> items;
+  final void Function(int oldIndex, int newIndex)? onReorder;
+  final ValueChanged<bool>? onDragStateChanged;
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
@@ -89,6 +203,89 @@ class BoardGrid extends StatelessWidget {
       final rowHeight = wide && rows != 0
           ? math.max(minHeight, box.maxHeight / rows)
           : minHeight;
+      final reorder = onReorder;
+      if (reorder != null && columns == 1) {
+        return ReorderableListView.builder(
+          key: PageStorageKey(view),
+          buildDefaultDragHandles: false,
+          itemCount: items.length,
+          onReorderStart: (_) {
+            HapticFeedback.mediumImpact();
+            onDragStateChanged?.call(true);
+          },
+          onReorderEnd: (_) => onDragStateChanged?.call(false),
+          onReorderItem: reorder,
+          proxyDecorator: (child, index, animation) => Material(
+            color: panel,
+            elevation: 8,
+            shape: RoundedRectangleBorder(
+              side: const BorderSide(color: green, width: 1.5),
+              borderRadius: BorderRadius.circular(4),
+            ),
+            child: child,
+          ),
+          itemBuilder: (context, index) => ReorderableDelayedDragStartListener(
+            key: ValueKey('reorder-${items[index].key ?? index}'),
+            index: index,
+            child: Container(
+              constraints: BoxConstraints(minHeight: rowHeight),
+              decoration: const BoxDecoration(
+                border: Border(bottom: BorderSide(color: line)),
+              ),
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+              child: items[index],
+            ),
+          ),
+        );
+      }
+      final cellWidth = columns > 0 ? box.maxWidth / columns : box.maxWidth;
+      Widget buildCell(int index) {
+        final content = Container(
+          constraints: BoxConstraints(minHeight: rowHeight),
+          padding: EdgeInsets.symmetric(
+            horizontal: wide ? 14 : 18,
+            vertical: wide ? 12 : 16,
+          ),
+          child: items[index],
+        );
+        if (reorder == null) return content;
+        return DragTarget<int>(
+          onWillAcceptWithDetails: (details) => details.data != index,
+          onAcceptWithDetails: (details) => reorder(details.data, index),
+          builder: (context, candidateData, rejectedData) {
+            final highlighted = candidateData.isNotEmpty;
+            return LongPressDraggable<int>(
+              data: index,
+              onDragStarted: () {
+                HapticFeedback.mediumImpact();
+                onDragStateChanged?.call(true);
+              },
+              onDragEnd: (_) => onDragStateChanged?.call(false),
+              onDraggableCanceled: (_, _) => onDragStateChanged?.call(false),
+              feedback: Material(
+                color: panel,
+                elevation: 8,
+                shape: RoundedRectangleBorder(
+                  side: const BorderSide(color: green, width: 1.5),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: SizedBox(width: cellWidth, child: content),
+              ),
+              childWhenDragging: Opacity(opacity: .35, child: content),
+              child: DecoratedBox(
+                decoration: highlighted
+                    ? BoxDecoration(
+                        color: green.withValues(alpha: .09),
+                        border: Border.all(color: green, width: 1.5),
+                      )
+                    : const BoxDecoration(),
+                child: content,
+              ),
+            );
+          },
+        );
+      }
+
       return ListView(
         key: PageStorageKey(view),
         children: [
@@ -104,14 +301,7 @@ class BoardGrid extends StatelessWidget {
                   children: [
                     for (var col = 0; col < columns; col++)
                       if (start + col < items.length)
-                        Container(
-                          constraints: BoxConstraints(minHeight: rowHeight),
-                          padding: EdgeInsets.symmetric(
-                            horizontal: wide ? 14 : 18,
-                            vertical: wide ? 12 : 16,
-                          ),
-                          child: items[start + col],
-                        )
+                        buildCell(start + col)
                       else
                         const SizedBox.shrink(),
                   ],
@@ -168,113 +358,132 @@ const _title = TextStyle(
 );
 
 class MachineTile extends StatelessWidget {
-  const MachineTile(this.data, this.view, {super.key});
+  const MachineTile(this.data, this.view, {super.key, this.now});
   final Json data;
   final BoardView view;
+  final DateTime? now;
 
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, box) {
-      final scaledWidth =
-          box.maxWidth / MediaQuery.textScalerOf(context).scale(1);
-      final bars = view == BoardView.bars;
-      final history = view == BoardView.numerals;
-      final roomy = scaledWidth >= 530 && !bars && !history;
-      final stack = scaledWidth < (history ? 520 : 310) || bars;
-      final header = _MachineHeader(data, vertical: roomy || scaledWidth < 270);
-      final usage = Column(
-        mainAxisSize: MainAxisSize.min,
-        spacing: 10,
-        children: [
-          Meter(
-            'MEM',
-            data['mem'],
-            color: loadColor(data['mem']),
-            detail: _capacity(data['memUsed'], data['memTotal']),
-          ),
-          if (data['vram'] is num)
+  Widget build(BuildContext context) {
+    final currentTime = now ?? DateTime.now();
+    final greyed = isMachineGreyedOut(data, currentTime);
+    final staleBrief = !greyed && data['status'] == 'stale';
+    final content = LayoutBuilder(
+      builder: (context, box) {
+        final scaledWidth =
+            box.maxWidth / MediaQuery.textScalerOf(context).scale(1);
+        final bars = view == BoardView.bars;
+        final history = view == BoardView.numerals;
+        final roomy = scaledWidth >= 530 && !bars && !history;
+        final stack = scaledWidth < (history ? 520 : 310) || bars;
+        final header = _MachineHeader(
+          data,
+          vertical: roomy || scaledWidth < 270,
+        );
+        final usage = Column(
+          mainAxisSize: MainAxisSize.min,
+          spacing: 10,
+          children: [
             Meter(
-              'VRAM',
-              data['vram'],
-              color: loadColor(data['vram']),
-              detail: _capacity(data['vramUsed'], data['vramTotal']),
+              'MEM',
+              data['mem'],
+              color: loadColor(data['mem']),
+              detail: _capacity(data['memUsed'], data['memTotal']),
             ),
-          Meter(
-            'DISK',
-            data['disk'],
-            color: loadColor(data['disk']),
-            detail: data['diskFree'] is num
-                ? '${_gb(data['diskFree'])} GB free'
-                : null,
-          ),
-        ],
-      );
-      final processor = switch (view) {
-        BoardView.bars => Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Meter('CPU', data['cpu'], color: loadColor(data['cpu'])),
-            const SizedBox(height: 10),
-            Meter('GPU', data['gpu'], color: blue),
-          ],
-        ),
-        BoardView.radial => Row(
-          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Gauge(
-              label: 'CPU',
-              value: data['cpu'],
-              color: loadColor(data['cpu']),
-            ),
-            const SizedBox(width: 14),
-            Gauge(label: 'GPU', value: data['gpu'], color: blue),
-          ],
-        ),
-        _ => _History(data),
-      };
-
-      if (stack) {
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            header,
-            const SizedBox(height: 12),
-            processor,
-            const SizedBox(height: 10),
-            usage,
-            if (bars && data['topProc'] is String)
-              Padding(
-                padding: const EdgeInsets.only(top: 10),
-                child: Text(
-                  '${data['topProc']}  ${metric(data['topPct'])}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: _subtext,
-                ),
+            if (data['vram'] is num)
+              Meter(
+                'VRAM',
+                data['vram'],
+                color: loadColor(data['vram']),
+                detail: _capacity(data['vramUsed'], data['vramTotal']),
               ),
+            Meter(
+              'DISK',
+              data['disk'],
+              color: loadColor(data['disk']),
+              detail: data['diskFree'] is num
+                  ? '${_gb(data['diskFree'])} GB free'
+                  : null,
+            ),
           ],
         );
-      }
-      final readings = Row(
-        children: [
-          if (roomy) ...[
-            Expanded(flex: 4, child: header),
-            const SizedBox(width: 16),
+        final processor = switch (view) {
+          BoardView.bars => Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Meter('CPU', data['cpu'], color: loadColor(data['cpu'])),
+              const SizedBox(height: 10),
+              Meter('GPU', data['gpu'], color: blue),
+            ],
+          ),
+          BoardView.radial => Row(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Gauge(
+                label: 'CPU',
+                value: data['cpu'],
+                color: loadColor(data['cpu']),
+              ),
+              const SizedBox(width: 14),
+              Gauge(label: 'GPU', value: data['gpu'], color: blue),
+            ],
+          ),
+          _ => _History(data),
+        };
+
+        if (stack) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              header,
+              const SizedBox(height: 12),
+              processor,
+              const SizedBox(height: 10),
+              usage,
+              if (bars && data['topProc'] is String)
+                Padding(
+                  padding: const EdgeInsets.only(top: 10),
+                  child: Text(
+                    '${data['topProc']}  ${metric(data['topPct'])}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: _subtext,
+                  ),
+                ),
+            ],
+          );
+        }
+        final readings = Row(
+          children: [
+            if (roomy) ...[
+              Expanded(flex: 4, child: header),
+              const SizedBox(width: 16),
+            ],
+            if (history) Expanded(flex: 6, child: processor) else processor,
+            const SizedBox(width: 22),
+            Expanded(flex: 5, child: usage),
           ],
-          if (history) Expanded(flex: 6, child: processor) else processor,
-          const SizedBox(width: 22),
-          Expanded(flex: 5, child: usage),
-        ],
+        );
+        if (roomy) return readings;
+        return Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [header, const SizedBox(height: 12), readings],
+        );
+      },
+    );
+    if (greyed) {
+      return ColorFiltered(
+        colorFilter: _grayscale,
+        child: Opacity(opacity: .46, child: content),
       );
-      if (roomy) return readings;
-      return Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [header, const SizedBox(height: 12), readings],
-      );
-    },
-  );
+    }
+    if (staleBrief) {
+      return Opacity(opacity: .72, child: content);
+    }
+    return content;
+  }
 }
 
 class _MachineHeader extends StatelessWidget {

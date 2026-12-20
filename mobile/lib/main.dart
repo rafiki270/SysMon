@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:nsd/nsd.dart' as nsd;
 
@@ -57,6 +59,12 @@ class _DashboardPageState extends State<DashboardPage> {
   BoardView _performance = BoardView.radial;
   AccountSort _accountSort = AccountSort.provider;
   static const _sortKey = 'sysmon.accountSort';
+  static const _machineOrderKey = 'sysmon.machineOrder';
+  List<String> _machineOrder = const [];
+  String? _serverMachineOrderKey;
+  int _orderVersion = 0;
+  bool _savingOrder = false;
+  bool _dragging = false;
   DateTime _now = DateTime.now();
   DateTime _lastSelection = DateTime.now();
   Timer? _clock;
@@ -89,7 +97,8 @@ class _DashboardPageState extends State<DashboardPage> {
       if (!_foreground) return;
       setState(() {
         _now = DateTime.now();
-        if (_snapshot != null &&
+        if (!_dragging &&
+            _snapshot != null &&
             _flipSeconds > 0 &&
             _view != BoardView.settings &&
             _now.difference(_lastSelection).inSeconds >= _flipSeconds) {
@@ -103,6 +112,23 @@ class _DashboardPageState extends State<DashboardPage> {
     _poller = Timer.periodic(const Duration(seconds: 3), (_) => _poll());
   }
 
+  List<String> _parseOrder(dynamic raw) {
+    if (raw is String) {
+      try {
+        return _parseOrder(jsonDecode(raw));
+      } catch (_) {
+        return const [];
+      }
+    }
+    if (raw is! List) return const [];
+    final seen = <String>{};
+    final out = <String>[];
+    for (final item in raw) {
+      if (item is String && item.isNotEmpty && seen.add(item)) out.add(item);
+    }
+    return out;
+  }
+
   Future<void> _restore() async {
     final result = await Future.wait([
       DashboardApi.storage.read(key: DashboardApi.selectionKey),
@@ -110,7 +136,8 @@ class _DashboardPageState extends State<DashboardPage> {
       DashboardApi.storage.read(key: 'sysmon.flip'),
       DashboardApi.storage.read(key: 'sysmon.layout'),
       DashboardApi.storage.read(key: _sortKey),
-    ]).catchError((_) => <String?>[null, null, null, null, null]);
+      DashboardApi.storage.read(key: _machineOrderKey),
+    ]).catchError((_) => <String?>[null, null, null, null, null, null]);
     if (!mounted) return;
     final saved =
         DashboardConnection.saved(result[0]) ??
@@ -122,6 +149,7 @@ class _DashboardPageState extends State<DashboardPage> {
         (sort) => sort.name == result[4],
         orElse: () => AccountSort.provider,
       );
+      _machineOrder = _parseOrder(result[5]);
       _performance = BoardView.values.firstWhere(
         (value) =>
             value.name == result[3] && value.index < BoardView.accounts.index,
@@ -184,13 +212,32 @@ class _DashboardPageState extends State<DashboardPage> {
     final api = _api;
     if (!_foreground || api == null || _polling == api) return;
     _polling = api;
+    final version = _orderVersion;
     try {
       final value = await api.read('snapshot');
       if (!mounted || _api != api) return;
+      final serverOrder = _parseOrder(value['machineOrder']);
+      final serverKey = serverOrder.isEmpty ? null : jsonEncode(serverOrder);
+      final adoptOrder =
+          serverKey != null &&
+          version == _orderVersion &&
+          !_savingOrder &&
+          serverKey != _serverMachineOrderKey;
       setState(() {
         _snapshot = value;
         _problem = null;
+        if (adoptOrder) {
+          _serverMachineOrderKey = serverKey;
+          _machineOrder = serverOrder;
+        }
       });
+      if (adoptOrder) {
+        unawaited(
+          DashboardApi.storage
+              .write(key: _machineOrderKey, value: serverKey)
+              .catchError((_) {}),
+        );
+      }
     } catch (_) {
       if (mounted && _api == api) {
         setState(() => _problem = 'SysMon server offline. Reconnecting…');
@@ -278,6 +325,47 @@ class _DashboardPageState extends State<DashboardPage> {
     );
   }
 
+  void _reorderMachines(List<Json> rawMachines, int oldIndex, int newIndex) {
+    final displayed = orderedMachines(rawMachines, _machineOrder, _now);
+    if (oldIndex < 0 || oldIndex >= displayed.length) return;
+    final movedId = displayed[oldIndex]['id'];
+    if (movedId is! String || movedId.isEmpty) return;
+    final nextOrder = reorderMachineOrder(
+      rawMachines,
+      _machineOrder,
+      movedId,
+      newIndex,
+      _now,
+    );
+    if (listEquals(nextOrder, _machineOrder)) return;
+    final encoded = jsonEncode(nextOrder);
+    final version = ++_orderVersion;
+    setState(() {
+      _machineOrder = nextOrder;
+      _serverMachineOrderKey = encoded;
+      _savingOrder = true;
+      _lastSelection = DateTime.now();
+    });
+    unawaited(
+      DashboardApi.storage
+          .write(key: _machineOrderKey, value: encoded)
+          .catchError((_) {}),
+    );
+    final api = _api;
+    if (api == null) {
+      _savingOrder = false;
+      return;
+    }
+    unawaited(
+      api
+          .read('accounts', {'action': 'machineOrder', 'order': nextOrder})
+          .catchError((_) => <String, dynamic>{})
+          .whenComplete(() {
+            if (mounted && _orderVersion == version) _savingOrder = false;
+          }),
+    );
+  }
+
   List<Json> _rows(String key) => objects(_snapshot?[key])
       .map(
         (row) => _problem != null && row['status'] == 'live'
@@ -305,6 +393,7 @@ class _DashboardPageState extends State<DashboardPage> {
   Widget build(BuildContext context) {
     final wide = MediaQuery.orientationOf(context) == Orientation.landscape;
     final machines = _rows('machines');
+    final sortedMachines = orderedMachines(machines, _machineOrder, _now);
     final accounts = _rows('accounts');
     final status = _problem != null
         ? 'OFFLINE'
@@ -464,9 +553,20 @@ class _DashboardPageState extends State<DashboardPage> {
                       : BoardGrid(
                           view: _view,
                           wide: wide,
+                          onReorder: (oldIndex, newIndex) =>
+                              _reorderMachines(machines, oldIndex, newIndex),
+                          onDragStateChanged: (dragging) => setState(() {
+                            _dragging = dragging;
+                            _lastSelection = DateTime.now();
+                          }),
                           items: [
-                            for (final m in machines)
-                              MachineTile(m, _view, key: ValueKey(m['id'])),
+                            for (final m in sortedMachines)
+                              MachineTile(
+                                m,
+                                _view,
+                                now: _now,
+                                key: ValueKey('${m['id']}'),
+                              ),
                           ],
                         ),
                 ),

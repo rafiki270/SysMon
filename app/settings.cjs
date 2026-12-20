@@ -13,6 +13,20 @@ function normalizeFlipSeconds(v) {
   return Math.min(MAX_FLIP_SECONDS, Math.round(n));
 }
 
+function normalizeMachineOrder(v) {
+  if (!Array.isArray(v)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const id of v) {
+    if (typeof id !== 'string') continue;
+    const trimmed = id.trim();
+    if (!trimmed || trimmed.length > 64 || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    out.push(trimmed);
+  }
+  return out;
+}
+
 function loadSettings(file) {
   try {
     const r = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -25,9 +39,10 @@ function loadSettings(file) {
       machineLayout,
       flipSeconds: normalizeFlipSeconds(r.flipSeconds),
       displayId: Number.isInteger(r.displayId) ? r.displayId : null,
+      machineOrder: normalizeMachineOrder(r.machineOrder),
     };
   } catch {
-    return { layout: 'radial', machineLayout: 'radial', flipSeconds: DEFAULT_FLIP_SECONDS, displayId: null };
+    return { layout: 'radial', machineLayout: 'radial', flipSeconds: DEFAULT_FLIP_SECONDS, displayId: null, machineOrder: [] };
   }
 }
 
@@ -66,6 +81,7 @@ module.exports = {
   DEFAULT_FLIP_SECONDS,
   MAX_FLIP_SECONDS,
   normalizeFlipSeconds,
+  normalizeMachineOrder,
   loadSettings,
   saveSettings,
   chooseDisplay,

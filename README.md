@@ -77,7 +77,9 @@ logo for Ubuntu. The reported distribution takes precedence over the host
 configuration. The offline icons come from Font Awesome Free 7 (CC BY 4.0).
 The mobile Linux and Ubuntu icons are raster copies of the desktop SVGs.
 Offline machines (such as Liberator and ROG Ally when powered off) remain
-explicitly `offline` with `—` values until reachable.
+explicitly `offline` with `—` values until reachable. Offline machines and
+machines unseen for 15 minutes or more are greyed out and sorted below
+available machines on both desktop and mobile.
 
 ## AI accounts and usage
 
@@ -100,6 +102,7 @@ These choices persist in the server's `accounts.json`.
 
 - Layout switch (top right: `1a` radial / `1b` bars / `1c` numerals / `AI` accounts / `SET` settings) persists via IPC settings and survives restart.
 - **Auto-flip**: alternates between your chosen performance screen (`1a`, `1b`, or `1c`) and the `AI` accounts screen every **5 seconds** by default, pausing automatically whenever the pointer hovers over the screen or while on the Settings screen. Configure the interval (or disable it) from the `SET` screen.
+- **Machine order**: drag and drop machine panels with a mouse on desktop, or long-press and drag them on mobile/tablet, to reorganize machines across `1a`, `1b`, and `1c`. Custom order is saved locally and synced through the SysMon server (`accounts.json`), while unavailable machines always remain sorted below available ones.
 - `Esc` / `F11` toggle fullscreen; tray menu offers display selection, "Show on second display", MCP endpoint copy, autostart, and quit.
 
 ## MCP server + mDNS

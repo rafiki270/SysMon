@@ -34,6 +34,10 @@ test('dashboard authenticates reads and mutations, persists account changes, and
   assert.equal((await request(active, 'snapshot')).accounts.some(a => a.id === 'maxis-Codex'), false);
   await request(active, 'accounts', { action: 'service', collecting: false });
   assert.equal((await request(active, 'snapshot')).service.collecting, false);
+  await assert.rejects(request(active, 'accounts', { action: 'machineOrder', order: 'not-an-array' }), /list of host IDs/);
+  await request(active, 'accounts', { action: 'machineOrder', order: ['dictator', 'maxis', 'unknown', 'dictator'] });
+  assert.deepEqual((await request(active, 'snapshot')).machineOrder, ['dictator', 'maxis']);
+  assert.deepEqual(new AccountConfig(file, hosts).config.machineOrder, ['dictator', 'maxis']);
 });
 
 test('Kimi joins verified and linked readings, keeps distinct identities and hides the fingerprint', async t => {

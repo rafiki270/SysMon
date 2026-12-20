@@ -58,6 +58,24 @@ body {
 .badge.connecting { animation: pulse 1.6s infinite; }
 
 .dimmed .v, .dimmed .gauge, .dimmed .spark { opacity: .45; }
+.mrow.unavailable, .bcol.unavailable, .nrow.unavailable { background: rgba(138,154,143,.03); }
+.unavailable .m-id > :not([data-f="badge"]),
+.unavailable .head,
+.unavailable .gauge-wrap,
+.unavailable .mstat,
+.unavailable .spark,
+.unavailable .cpu-lbl,
+.unavailable .bar,
+.unavailable .cpu-top,
+.unavailable .top-proc { opacity: .4; filter: grayscale(1); }
+.unavailable [data-f="badge"] { opacity: .75; }
+.mrow[draggable="true"], .bcol[draggable="true"], .nrow[draggable="true"] { cursor: grab; transition: background .15s, box-shadow .15s, opacity .15s; }
+.mrow[draggable="true"]:active, .bcol[draggable="true"]:active, .nrow[draggable="true"]:active { cursor: grabbing; }
+.mrow.dragging, .bcol.dragging, .nrow.dragging { opacity: .4; cursor: grabbing; }
+.mrow.drag-over, .bcol.drag-over, .nrow.drag-over {
+  background: rgba(63,196,138,.09);
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
 .v { transition: color .4s; }
 .fa-icon { display: block; flex: none; object-fit: contain; }
 .m-id .os, .bcol .os { display: flex; align-items: center; gap: 8px; min-width: 0; }

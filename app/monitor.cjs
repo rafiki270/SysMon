@@ -176,6 +176,7 @@ class Monitor extends EventEmitter {
     this.state = {
       machines: hosts.map(h => ({ ...h, local: h.id === this.localId, status: 'connecting', sampledAt: null, history: [] })),
       accounts: [],
+      machineOrder: [...this.config.machineOrder],
       updatedAt: null,
     };
     this.stopped = false;
@@ -199,6 +200,7 @@ class Monitor extends EventEmitter {
     return this.describeAccounts();
   }
   applyAccountConfig() {
+    this.state.machineOrder = [...this.config.machineOrder];
     const before = this.groups;
     this.groups = new Map();
     const next = new Map();

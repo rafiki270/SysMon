@@ -17,7 +17,7 @@ const fs = require('node:fs');
 const { Monitor, hosts, detectLocalId } = require('./monitor.cjs');
 const { DesktopDashboard } = require('./desktop-dashboard.cjs');
 const { createClaudeAuth } = require('./auth.cjs');
-const { loadSettings, saveSettings, layouts, machineLayouts, normalizeFlipSeconds, resolvePlacement, fitWindowBounds } = require('./settings.cjs');
+const { loadSettings, saveSettings, layouts, machineLayouts, normalizeFlipSeconds, normalizeMachineOrder, resolvePlacement, fitWindowBounds } = require('./settings.cjs');
 
 let win, tray, monitor, dashboard, settings, file, claudeAuth, quitting = false, mcpHandle = null;
 const claudeRefreshTimers = new Set();
@@ -92,6 +92,7 @@ function applyFixture(fixtureFile) {
       const a = monitor.state.accounts.find(x => x.id === pa.id);
       if (a) Object.assign(a, pa);
     }
+    if (Array.isArray(patch.machineOrder)) monitor.state.machineOrder = normalizeMachineOrder(patch.machineOrder);
     monitor.publish();
   };
   if (fixture.initial) merge(fixture.initial);
@@ -141,6 +142,10 @@ app.whenReady().then(() => {
       if (!machineLayouts.includes(patch.machineLayout)) throw new Error('Invalid machine layout');
       settings.machineLayout = patch.machineLayout;
       if (machineLayouts.includes(settings.layout)) settings.layout = patch.machineLayout;
+    }
+    if (patch.machineOrder !== undefined) {
+      if (!Array.isArray(patch.machineOrder)) throw new Error('Invalid machine order');
+      settings.machineOrder = normalizeMachineOrder(patch.machineOrder);
     }
     saveSettings(file, settings);
     return settings;
