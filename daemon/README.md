@@ -1,9 +1,11 @@
 # SysMon telemetry daemon
 
-Tiny dependency-free Node daemon that samples the local machine every ~3 s
-(CPU, GPU, memory, disk, uptime, top process, 60 s CPU/GPU history) and serves it over
-WebSocket. The SysMon app reaches it through an SSH tunnel; no LAN port is
-ever exposed.
+Ultra-lightweight native C daemon (`daemon/native/sysmon-daemon.c`, ~1–3 MB RSS,
+zero external dependencies, direct OS kernel APIs) with a Node.js fallback
+(`daemon/sysmon-daemon.cjs`). Samples the local machine every ~2.5 s (CPU, GPU,
+memory, disk, uptime, top process, 60 s CPU/GPU history) and serves it over
+WebSocket. The SysMon app reaches it through an SSH tunnel; no LAN port is ever
+exposed.
 
 ## Security
 
@@ -37,6 +39,16 @@ For a headless Linux server, run `sh daemon/install-system.sh` as root instead.
 It installs a system service under `/opt/sysmon-daemon` with a dynamic,
 unprivileged user and starts at boot. The WebSocket still binds only to
 `127.0.0.1:7737`; connect through an outbound SSH tunnel from the app.
+
+On Windows (ROG Ally, Maxis, Minis), run:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File daemon\install-windows.ps1
+```
+
+It installs `C:\ProgramData\SysMon\sysmon-daemon.exe` and registers a persistent
+`SysMon-Daemon` startup task under `NT AUTHORITY\SYSTEM` (battery-safe, always
+running regardless of which user is logged in).
 
 Default port 7737 (`SYSMON_DAEMON_PORT` override), loopback only.
 

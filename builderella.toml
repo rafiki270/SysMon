@@ -13,6 +13,33 @@ steps = [
   { name = "test", needs = ["install"], run = "npm test" },
 ]
 
+[recipes.daemon-linux]
+hosts = ["linux"]
+inputs = ["daemon/native/sysmon-daemon.c"]
+cpu = 1
+memory = "1GiB"
+timeout = "5m"
+artifacts = ["daemon/native/sysmon-daemon-linux-x64"]
+run = ["cc", "-Os", "-static", "-s", "-Wall", "-Wextra", "daemon/native/sysmon-daemon.c", "-o", "daemon/native/sysmon-daemon-linux-x64", "-lm"]
+
+[recipes.daemon-windows]
+hosts = ["windows"]
+inputs = ["daemon/native/sysmon-daemon.c", "daemon/build-windows.ps1"]
+cpu = 1
+memory = "1GiB"
+timeout = "5m"
+artifacts = ["daemon/native/sysmon-daemon.exe"]
+run = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "daemon/build-windows.ps1"]
+
+[recipes.daemon-macos]
+hosts = ["macos"]
+inputs = ["daemon/native/sysmon-daemon.c"]
+cpu = 1
+memory = "1GiB"
+timeout = "5m"
+artifacts = ["daemon/native/sysmon-daemon-macos"]
+run = ["sh", "-c", "cc -Os -Wall -Wextra daemon/native/sysmon-daemon.c -o daemon/native/sysmon-daemon-macos -framework IOKit -framework CoreFoundation && strip -x daemon/native/sysmon-daemon-macos"]
+
 [recipes.flutter]
 hosts = ["any"]
 requires = ["node>=24", "git"]

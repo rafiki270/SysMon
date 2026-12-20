@@ -61,16 +61,16 @@ profile on the host reading it. Emails and fingerprints stay out of the dashboar
 
 | Host      | OS      | SSH target                                                   | Metrics source     |
 |-----------|---------|--------------------------------------------------------------|--------------------|
-| Minis     | Windows | `ondre@Minis.local` / `ondre@192.168.1.165`                  | collector over SSH |
-| dictator  | macOS   | `dictator@dictator.local` / `dictator@192.168.1.229`         | daemon (or local)  |
-| umac      | Linux   | `umac@umac.local` / `umac@192.168.1.192`                     | daemon (or local)  |
-| Maxis     | Windows | `ondre@Maxis.local` / `ondre@192.168.1.90`                   | collector over SSH |
-| Liberator | macOS   | `pro@liberator.local` / `pro@192.168.1.182`                  | daemon / collector |
-| ROG Ally  | Windows | `ondre@192.168.1.231`                                        | collector over SSH |
-| build1    | Linux   | `root@build1.unlikeotherai.com` / `root@195.242.153.21`      | collector over SSH |
-| Staging   | Linux   | `nessie-hetzner` / `root@178.105.82.46`                      | daemon over SSH    |
-| server1   | Linux   | `server@server1.local` / `server@192.168.1.230`                | system Python over SSH |
-| server2   | Linux   | `server@server2.local` / `server@192.168.1.116`                | system Python over SSH |
+| Minis     | Windows | `ondre@Minis.local` / `ondre@192.168.1.165`                  | native daemon over SSH |
+| dictator  | macOS   | `dictator@dictator.local` / `dictator@192.168.1.229`         | native daemon (or local) |
+| umac      | Linux   | `umac@umac.local` / `umac@192.168.1.192`                     | native daemon over SSH |
+| Maxis     | Windows | `ondre@Maxis.local` / `ondre@192.168.1.90`                   | native daemon over SSH |
+| Liberator | macOS   | `pro@liberator.local` / `pro@192.168.1.182`                  | native daemon over SSH |
+| ROG Ally  | Windows | `ondre@rog.lan` / `ondre@192.168.1.226`                      | native daemon over SSH |
+| build1    | Linux   | `root@build1.unlikeotherai.com` / `root@195.242.153.21`      | native daemon over SSH |
+| Staging   | Linux   | `nessie-hetzner` / `root@178.105.82.46`                      | native daemon over SSH |
+| server1   | Linux   | `server@server1.local` / `server@192.168.1.230`              | native daemon / Python fallback |
+| server2   | Linux   | `server@server2.local` / `server@192.168.1.116`              | native daemon / Python fallback |
 
 Each machine shows its name and OS icon. Linux hosts use Tux, with the Ubuntu
 logo for Ubuntu. The reported distribution takes precedence over the host
