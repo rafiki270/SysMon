@@ -20,6 +20,7 @@ test('remoteCommand is shell-appropriate per host OS', () => {
   assert.strictEqual(remoteCommand({ os: 'WINDOWS' }, 'machine'), 'node - machine'); // PowerShell, system Node
   assert.match(remoteCommand({ os: 'MAC' }, 'accounts'), /^export PATH=.*node - accounts$/);
   assert.match(remoteCommand({ os: 'LINUX' }, 'accounts'), /^export PATH=.*node - accounts$/);
+  assert.strictEqual(remoteCommand({ os: 'LINUX', machineReader: 'systemPython' }, 'machine'), '/usr/bin/python3 -');
 });
 
 test('ws server rejects browser Origin upgrades', async () => {

@@ -1,0 +1,25 @@
+name: sysmon
+description: SysMon machine telemetry and AI usage dashboard.
+publish_to: none
+version: 1.0.5+6
+
+environment:
+  sdk: ^3.12.2
+
+dependencies:
+  flutter:
+    sdk: flutter
+  crypto: ^3.0.8
+  flutter_staggered_grid_view: ^0.7.0
+  flutter_secure_storage: ^11.2.0
+  nsd: ^5.0.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/icons/

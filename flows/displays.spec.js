@@ -59,7 +59,7 @@ test('secondary display is the default target, explicit selection and hotplug fo
   }
 });
 
-test('board fits eight machines on machine screens and nine accounts on AI screen within the viewport', async () => {
+test('board fits ten machines on machine screens and nine accounts on AI screen within the viewport', async () => {
   const { app, page, errors } = await launch(baseFixture());
   try {
     await page.setViewportSize({ width: 1920, height: 720 });
@@ -70,7 +70,7 @@ test('board fits eight machines on machine screens and nine accounts on AI scree
         await expect(page.locator('[data-a]')).toHaveCount(9);
         await expect(page.locator('[data-m]')).toHaveCount(0);
       } else {
-        await expect(page.locator('[data-m]')).toHaveCount(8);
+        await expect(page.locator('[data-m]')).toHaveCount(10);
         await expect(page.locator('[data-a]')).toHaveCount(0);
       }
       const offenders = await page.evaluate(() => {

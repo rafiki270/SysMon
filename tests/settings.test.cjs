@@ -9,6 +9,7 @@ const {
   machineLayouts,
   DEFAULT_FLIP_SECONDS,
   normalizeFlipSeconds,
+  normalizeMachineOrder,
   loadSettings,
   saveSettings,
   chooseDisplay,
@@ -33,23 +34,24 @@ test('normalizeFlipSeconds clamps 0..300 and defaults invalid values to 5', () =
   assert.strictEqual(normalizeFlipSeconds(999), 300);
 });
 
-test('loadSettings defaults to radial, 5s flip, and null display on missing/corrupt file', () => {
+test('loadSettings defaults to radial, 5s flip, null display, and empty machineOrder on missing/corrupt file', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sysmon-set-'));
-  const def = { layout: 'radial', machineLayout: 'radial', flipSeconds: 5, displayId: null };
+  const def = { layout: 'radial', machineLayout: 'radial', flipSeconds: 5, displayId: null, machineOrder: [] };
   assert.deepStrictEqual(loadSettings(path.join(dir, 'none.json')), def);
   const bad = path.join(dir, 'bad.json');
   fs.writeFileSync(bad, 'not json');
   assert.deepStrictEqual(loadSettings(bad), def);
   const wrong = path.join(dir, 'wrong.json');
-  fs.writeFileSync(wrong, JSON.stringify({ layout: 'bogus', machineLayout: 'nope', flipSeconds: 'bad', displayId: 'x' }));
+  fs.writeFileSync(wrong, JSON.stringify({ layout: 'bogus', machineLayout: 'nope', flipSeconds: 'bad', displayId: 'x', machineOrder: 'bad' }));
   assert.deepStrictEqual(loadSettings(wrong), def);
 });
 
-test('save/load roundtrip persists layout, machineLayout, flipSeconds, and displayId atomically', () => {
+test('save/load roundtrip persists layout, machineLayout, flipSeconds, displayId, and machineOrder atomically', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sysmon-set-'));
   const file = path.join(dir, 'settings.json');
-  saveSettings(file, { layout: 'accounts', machineLayout: 'numerals', flipSeconds: 15, displayId: 7 });
-  assert.deepStrictEqual(loadSettings(file), { layout: 'accounts', machineLayout: 'numerals', flipSeconds: 15, displayId: 7 });
+  saveSettings(file, { layout: 'accounts', machineLayout: 'numerals', flipSeconds: 15, displayId: 7, machineOrder: ['dictator', 'minis'] });
+  assert.deepStrictEqual(loadSettings(file), { layout: 'accounts', machineLayout: 'numerals', flipSeconds: 15, displayId: 7, machineOrder: ['dictator', 'minis'] });
+  assert.deepStrictEqual(normalizeMachineOrder(['dictator', 'dictator', '', 12, ' maxis ']), ['dictator', 'maxis']);
   assert.ok(!fs.existsSync(file + '.tmp'));
   if (process.platform !== 'win32') assert.strictEqual((fs.statSync(file).mode & 0o777).toString(8), '600');
 });

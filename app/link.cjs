@@ -50,6 +50,10 @@ class HostLink extends EventEmitter {
     if (this.stopped || this.attempting) return;
     this.attempting = true;
     try {
+      if (this.host.machineReader === 'systemPython') {
+        await this.connectCollector();
+        return;
+      }
       await this.connectDaemon();
       if (this.stopped) return;
     } catch (e) {
@@ -146,7 +150,7 @@ class HostLink extends EventEmitter {
     const poll = async () => {
       if (this.stopped || this.mode !== 'collector') return;
       // Periodically re-try the daemon so a later install upgrades the link live.
-      if (++this.collectorPolls % DAEMON_RETRY_POLLS === 0) { this.mode = null; this.schedule(0); return; }
+      if (this.host.machineReader !== 'systemPython' && ++this.collectorPolls % DAEMON_RETRY_POLLS === 0) { this.mode = null; this.schedule(0); return; }
       try {
         const v = await this.sshCollect(this.host, 'machine');
         if (this.stopped || this.mode !== 'collector') return;

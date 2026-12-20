@@ -163,3 +163,68 @@ test('secondaryBars promotes 5h window for all providers and Fable for Claude', 
   assert.deepStrictEqual(gSec.bars, []);
   assert.deepStrictEqual(gSec.remainingExtras, []);
 });
+
+test('machines sort below after 15 minutes unseen and grey out when unavailable', () => {
+  const now = 1_766_000_000_000;
+  const min = 60 * 1000;
+  const machines = [
+    { id: 'offline', status: 'offline', sampledAt: null },
+    { id: 'live', status: 'live', sampledAt: now },
+    { id: 'stale14', status: 'stale', sampledAt: now - 14 * min, lastSuccessAt: now - 14 * min },
+    { id: 'stale15', status: 'stale', sampledAt: now - 15 * min, lastSuccessAt: now - 15 * min },
+    { id: 'connecting', status: 'connecting', sampledAt: null },
+    { id: 'unavail', status: 'unavailable', sampledAt: null },
+  ];
+
+  assert.strictEqual(F.isMachineUnavailable(machines[0], now), true);
+  assert.strictEqual(F.isMachineUnavailable(machines[1], now), false);
+  assert.strictEqual(F.isMachineUnavailable(machines[2], now), false);
+  assert.strictEqual(F.isMachineUnavailable(machines[3], now), true);
+  assert.strictEqual(F.isMachineUnavailable(machines[4], now), false);
+  assert.strictEqual(F.isMachineUnavailable(machines[5], now), true);
+
+  assert.strictEqual(F.isMachineGreyedOut(machines[0], now), true);
+  assert.strictEqual(F.isMachineGreyedOut(machines[1], now), false);
+  assert.strictEqual(F.isMachineGreyedOut(machines[2], now), false);
+  assert.strictEqual(F.isMachineGreyedOut(machines[3], now), true);
+  assert.strictEqual(F.isMachineGreyedOut(machines[4], now), false);
+  assert.strictEqual(F.isMachineGreyedOut(machines[5], now), true);
+
+  // Available/recent machines stay on top; offline/unavail/>=15m stale sort below.
+  assert.deepStrictEqual(
+    F.orderMachines(machines, [], now).map((m) => m.id),
+    ['live', 'stale14', 'connecting', 'offline', 'stale15', 'unavail']
+  );
+
+  // Two minutes later, stale14 crosses 15 minutes and drops below active machines.
+  assert.deepStrictEqual(
+    F.orderMachines(machines, [], now + 2 * min).map((m) => m.id),
+    ['live', 'connecting', 'offline', 'stale14', 'stale15', 'unavail']
+  );
+});
+
+test('reorderMachineOrder moves items within their group and keeps unavailable below', () => {
+  const now = 1_766_000_000_000;
+  const machines = [
+    { id: 'a', status: 'live', sampledAt: now },
+    { id: 'b', status: 'offline', sampledAt: null },
+    { id: 'c', status: 'live', sampledAt: now },
+    { id: 'd', status: 'live', sampledAt: now },
+    { id: 'e', status: 'offline', sampledAt: null },
+  ];
+  // Displayed initially: [a, c, d | b, e]
+  const step1 = F.reorderMachineOrder(machines, [], 'd', 0, now);
+  assert.deepStrictEqual(F.orderMachines(machines, step1, now).map((m) => m.id), ['d', 'a', 'c', 'b', 'e']);
+
+  // Dragging available 'd' past the unavailable boundary clamps to end of available group.
+  const step2 = F.reorderMachineOrder(machines, step1, 'd', 4, now);
+  assert.deepStrictEqual(F.orderMachines(machines, step2, now).map((m) => m.id), ['a', 'c', 'd', 'b', 'e']);
+
+  // Dragging unavailable 'e' above available machines clamps to top of unavailable group.
+  const step3 = F.reorderMachineOrder(machines, step2, 'e', 0, now);
+  assert.deepStrictEqual(F.orderMachines(machines, step3, now).map((m) => m.id), ['a', 'c', 'd', 'e', 'b']);
+
+  // When 'e' comes back online it keeps its remembered custom slot among active machines.
+  const recovered = machines.map((m) => (m.id === 'e' ? { ...m, status: 'live', sampledAt: now } : m));
+  assert.deepStrictEqual(F.orderMachines(recovered, step3, now).map((m) => m.id), ['a', 'e', 'c', 'd', 'b']);
+});

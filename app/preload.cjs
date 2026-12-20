@@ -1,6 +1,11 @@
 'use strict';
 const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('sysmon', {
+  dashboardInfo: () => ipcRenderer.invoke('dashboard:info'),
+  selectDashboard: key => ipcRenderer.invoke('dashboard:select', key),
+  accountConfig: () => ipcRenderer.invoke('dashboard:accounts'),
+  changeAccount: change => ipcRenderer.invoke('dashboard:change', change),
+  refreshAccounts: () => ipcRenderer.invoke('dashboard:refresh'),
   snapshot: () => ipcRenderer.invoke('snapshot'),
   settings: () => ipcRenderer.invoke('settings'),
   updateSettings: patch => ipcRenderer.invoke('settings:update', patch),

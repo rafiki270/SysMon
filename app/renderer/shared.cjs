@@ -160,5 +160,108 @@
     return { bars, remainingExtras };
   }
 
-  return { clamp, colorFor, remainingColor, remaining, fmtCountdown, fmtUptime, fmtAgo, fmtGB, sparkPoints, dashFor, pct, boardStatus, isWeeklyWindow, weeklyTier, primaryWindow, isFiveHourWindow, isFableWindow, secondaryBars };
+  const UNAVAILABLE_SORT_MS = 15 * 60 * 1000;
+
+  function machineLastSeen(m) {
+    if (!m || typeof m !== 'object') return null;
+    if (Number.isFinite(m.lastSuccessAt)) return m.lastSuccessAt;
+    if (Number.isFinite(m.sampledAt)) return m.sampledAt;
+    return null;
+  }
+
+  // Machines unseen for 15+ minutes (or offline/unavailable never seen) always
+  // sort below available machines. Brief stale readings (<15m) and connecting
+  // probes keep their position.
+  function isMachineUnavailable(m, now = Date.now()) {
+    if (!m) return false;
+    if (m.status === 'live' || m.status === 'connecting') return false;
+    const lastSeen = machineLastSeen(m);
+    if (lastSeen == null) return m.status === 'offline' || m.status === 'unavailable';
+    return now - lastSeen >= UNAVAILABLE_SORT_MS;
+  }
+
+  // Visually grey out offline/unavailable machines and any machine unseen for
+  // 15+ minutes.
+  function isMachineGreyedOut(m, now = Date.now()) {
+    if (!m) return false;
+    return m.status === 'offline' || m.status === 'unavailable' || isMachineUnavailable(m, now);
+  }
+
+  function canonicalMachineOrder(machines, customOrder) {
+    const ids = (machines || []).map((m) => m && m.id).filter(Boolean);
+    const known = new Set(ids);
+    const ordered = [];
+    const seen = new Set();
+    for (const id of Array.isArray(customOrder) ? customOrder : []) {
+      if (known.has(id) && !seen.has(id)) {
+        seen.add(id);
+        ordered.push(id);
+      }
+    }
+    for (const id of ids) {
+      if (!seen.has(id)) {
+        seen.add(id);
+        ordered.push(id);
+      }
+    }
+    return ordered;
+  }
+
+  function orderMachines(machines, customOrder, now = Date.now()) {
+    const list = Array.isArray(machines) ? machines : [];
+    const rank = new Map(canonicalMachineOrder(list, customOrder).map((id, i) => [id, i]));
+    return list.slice().sort((a, b) =>
+      Number(isMachineUnavailable(a, now)) - Number(isMachineUnavailable(b, now)) ||
+      (rank.get(a.id) ?? 0) - (rank.get(b.id) ?? 0)
+    );
+  }
+
+  function reorderMachineOrder(machines, customOrder, movedId, targetDisplayIndex, now = Date.now()) {
+    const list = Array.isArray(machines) ? machines : [];
+    const canonical = canonicalMachineOrder(list, customOrder);
+    const displayed = orderMachines(list, canonical, now);
+    const moved = displayed.find((m) => m.id === movedId);
+    if (!moved) return canonical;
+    const bucket = isMachineUnavailable(moved, now);
+    const groupIds = displayed.filter((m) => isMachineUnavailable(m, now) === bucket).map((m) => m.id);
+    const groupOffset = bucket ? displayed.length - groupIds.length : 0;
+    const fromInGroup = groupIds.indexOf(movedId);
+    if (fromInGroup === -1 || groupIds.length < 2) return canonical;
+    const clampedTarget = clamp(Math.round(targetDisplayIndex) - groupOffset, 0, groupIds.length - 1);
+    if (clampedTarget === fromInGroup) return canonical;
+    const nextGroup = groupIds.slice();
+    const [item] = nextGroup.splice(fromInGroup, 1);
+    nextGroup.splice(clampedTarget, 0, item);
+    const groupSet = new Set(groupIds);
+    let cursor = 0;
+    return canonical.map((id) => (groupSet.has(id) ? nextGroup[cursor++] : id));
+  }
+
+  return {
+    clamp,
+    colorFor,
+    remainingColor,
+    remaining,
+    fmtCountdown,
+    fmtUptime,
+    fmtAgo,
+    fmtGB,
+    sparkPoints,
+    dashFor,
+    pct,
+    boardStatus,
+    isWeeklyWindow,
+    weeklyTier,
+    primaryWindow,
+    isFiveHourWindow,
+    isFableWindow,
+    secondaryBars,
+    UNAVAILABLE_SORT_MS,
+    machineLastSeen,
+    isMachineUnavailable,
+    isMachineGreyedOut,
+    canonicalMachineOrder,
+    orderMachines,
+    reorderMachineOrder,
+  };
 });

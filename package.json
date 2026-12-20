@@ -2,7 +2,7 @@
   "name": "sysmon",
   "version": "1.0.0",
   "private": true,
-  "description": "Eight-machine fullscreen operations board and dedicated AI accounts monitor",
+  "description": "Fullscreen operations board and dedicated AI accounts monitor",
   "author": "Ondrej Rafaj",
   "main": "app/main.cjs",
   "scripts": {
@@ -11,7 +11,8 @@
     "test": "node --test tests/*.test.cjs",
     "test:flows": "playwright test",
     "pack": "electron-builder --dir",
-    "dist": "electron-builder"
+    "dist": "electron-builder",
+    "server": "node app/server.cjs"
   },
   "devDependencies": {
     "@fortawesome/free-brands-svg-icons": "7.3.1",
@@ -44,7 +45,8 @@
         "dir"
       ],
       "category": "Utility"
-    }
+    },
+    "icon": "app/renderer/icons/sysmon.png"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.31.0",

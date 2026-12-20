@@ -75,11 +75,97 @@ test('board header reflects degraded state and git/CI panel is removed', async (
   const { app, page, errors } = await launch(baseFixture());
   try {
     await expect(page.locator('[data-f="dotLabel"]').first()).toHaveText('degraded');
-    await expect(page.locator('[data-f="hostsCount"]')).toHaveText('8 hosts');
+    await expect(page.locator('[data-f="hostsCount"]')).toHaveText('10 hosts');
     await expect(page.locator('[data-f="accountsCount"]')).toHaveText('9 accounts');
     await expect(page.locator('[data-testid="ci-panel"]')).toHaveCount(0);
     expect(errors).toEqual([]);
   } finally {
     await app.close();
+  }
+});
+
+test('unavailable and >15m stale machines grey out and sort below active machines', async () => {
+  const now = Date.now();
+  const fixture = baseFixture(now);
+  const minis = fixture.initial.machines.find((m) => m.id === 'minis');
+  minis.status = 'stale';
+  minis.sampledAt = now - 5 * 60 * 1000;
+  minis.lastSuccessAt = now - 5 * 60 * 1000;
+  const maxis = fixture.initial.machines.find((m) => m.id === 'maxis');
+  maxis.status = 'stale';
+  maxis.sampledAt = now - 16 * 60 * 1000;
+  maxis.lastSuccessAt = now - 16 * 60 * 1000;
+
+  const { app, page, errors } = await launch(fixture);
+  try {
+    await page.setViewportSize({ width: 1920, height: 720 });
+    for (const layout of ['radial', 'bars', 'numerals']) {
+      await page.click(`[data-testid="layout-${layout}"]`);
+      const order = await page.locator('[data-m]').evaluateAll((els) => els.map((e) => e.dataset.m));
+      // Brief stale (minis, 5m) stays in the active group; offline (umac, liberator, rog)
+      // and >=15m stale (maxis) sort below all active machines.
+      expect(order).toEqual([
+        'minis', 'dictator', 'build1', 'staging', 'server1', 'server2',
+        'umac', 'maxis', 'liberator', 'rog',
+      ]);
+      await expect(page.locator('[data-m="minis"]')).toHaveClass(/dimmed/);
+      await expect(page.locator('[data-m="minis"]')).not.toHaveClass(/unavailable/);
+      for (const id of ['umac', 'maxis', 'liberator', 'rog']) {
+        await expect(page.locator(`[data-m="${id}"]`)).toHaveClass(/unavailable/);
+      }
+      await expect(page.locator('[data-m="dictator"]')).not.toHaveClass(/unavailable/);
+    }
+    expect(errors).toEqual([]);
+  } finally {
+    await app.close();
+  }
+});
+
+test('desktop drag-and-drop reorders machines, keeps unavailable below, and persists across restart', async () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sysmon-reorder-'));
+
+  const first = await launch(baseFixture(), { userdata: dir });
+  try {
+    await first.page.setViewportSize({ width: 1920, height: 720 });
+    // Initial: active [minis, dictator, maxis, build1, staging, server1, server2], offline [umac, liberator, rog]
+    await first.page.locator('[data-m="server1"]').dragTo(first.page.locator('[data-m="minis"]'));
+    const afterDrag = await first.page.locator('[data-m]').evaluateAll((els) => els.map((e) => e.dataset.m));
+    expect(afterDrag).toEqual([
+      'server1', 'minis', 'dictator', 'maxis', 'build1', 'staging', 'server2',
+      'umac', 'liberator', 'rog',
+    ]);
+
+    // Dragging an offline machine onto an active machine keeps it below active machines (top of offline group).
+    await first.page.locator('[data-m="rog"]').dragTo(first.page.locator('[data-m="server1"]'));
+    const afterBoundary = await first.page.locator('[data-m]').evaluateAll((els) => els.map((e) => e.dataset.m));
+    expect(afterBoundary).toEqual([
+      'server1', 'minis', 'dictator', 'maxis', 'build1', 'staging', 'server2',
+      'rog', 'umac', 'liberator',
+    ]);
+
+    // Custom order applies across 1b and 1c too.
+    await first.page.click('[data-testid="layout-bars"]');
+    expect(await first.page.locator('[data-m]').evaluateAll((els) => els.map((e) => e.dataset.m))).toEqual(afterBoundary);
+    await first.page.click('[data-testid="layout-numerals"]');
+    expect(await first.page.locator('[data-m]').evaluateAll((els) => els.map((e) => e.dataset.m))).toEqual(afterBoundary);
+    expect(first.errors).toEqual([]);
+  } finally {
+    await first.app.close();
+  }
+
+  // Order persists across app restart.
+  const second = await launch(baseFixture(), { userdata: dir });
+  try {
+    const persisted = await second.page.locator('[data-m]').evaluateAll((els) => els.map((e) => e.dataset.m));
+    expect(persisted).toEqual([
+      'server1', 'minis', 'dictator', 'maxis', 'build1', 'staging', 'server2',
+      'rog', 'umac', 'liberator',
+    ]);
+    expect(second.errors).toEqual([]);
+  } finally {
+    await second.app.close();
   }
 });
