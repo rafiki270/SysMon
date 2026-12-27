@@ -36,7 +36,7 @@ async function start({ monitor, userData, log = () => {}, port = DEFAULT_PORT, h
   let advertiser = null;
   if (mdns && server.listening()) {
     advertiser = new MdnsAdvertiser({ log, bonjourFactory });
-    advertiser.start({ port: server.port() });
+    advertiser.start({ port: server.port(), bindAddress: host });
   }
 
   const endpoint = () => {

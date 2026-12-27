@@ -1,7 +1,7 @@
 'use strict';
 const net = require('node:net');
-const os = require('node:os');
 const { Bonjour } = require('bonjour-service');
+const { serviceHost } = require('./mdns-host.cjs');
 
 const TYPE = 'sysmon-board';
 const PIN = /^[a-f0-9]{64}$/;
@@ -23,6 +23,14 @@ function serviceEndpoint(service) {
   return endpoint({ id: service.txt.id, name: service.name, ip, port: service.port, pin: service.txt.pin });
 }
 
+function dashboardConfig(server, hostname) {
+  return {
+    name: server.name, host: serviceHost('board', hostname), type: TYPE, protocol: 'tcp', port: server.port,
+    disableIPv6: true,
+    txt: { v: '1', id: server.id, ip: server.ip, pin: server.pin },
+  };
+}
+
 function publishServer(server, log = () => {}) {
   let bonjour;
   const stop = () => new Promise(resolve => {
@@ -39,11 +47,7 @@ function publishServer(server, log = () => {}) {
   };
   try {
     bonjour = new Bonjour({}, onError);
-    const host = os.hostname().split('.')[0].slice(0, 48);
-    const service = bonjour.publish({
-      name: server.name, host: host + '.local', type: TYPE, protocol: 'tcp', port: server.port,
-      txt: { v: '1', id: server.id, ip: server.ip, pin: server.pin },
-    });
+    const service = bonjour.publish(dashboardConfig(server));
     service.on('error', onError);
   } catch { onError(); }
   return stop;
@@ -89,4 +93,4 @@ function networkPolicy(cidrs) {
   };
 }
 
-module.exports = { endpoint, endpointKey, endpointUrl, serviceEndpoint, publishServer, browseServers, networkPolicy };
+module.exports = { endpoint, endpointKey, endpointUrl, serviceEndpoint, dashboardConfig, publishServer, browseServers, networkPolicy };

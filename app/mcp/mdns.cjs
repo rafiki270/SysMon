@@ -6,27 +6,30 @@
 // Advertisement starts only after the HTTP listener is verified up (the
 // caller passes the actual bound port), and stop() unpublishes, which sends
 // mDNS goodbye packets (TTL=0) so the service disappears from the network.
-// bonjour-service responds on all interfaces and re-announces as network
-// interfaces change; the advertised host is the machine's LAN hostname,
-// never 127.0.0.1.
 'use strict';
+const net = require('node:net');
 const os = require('node:os');
+const { serviceHost } = require('../mdns-host.cjs');
 const { VERSION } = require('./registry.cjs');
 
 const SERVICE_NAME = 'SysMon';
 
 // Instance names carry the hostname: SysMon runs on several machines of the
 // same LAN, and static names would collide into a single DNS-SD instance.
-function serviceConfigs(port, hostname = os.hostname()) {
+function serviceConfigs(port, hostname = os.hostname(), bindAddress = '0.0.0.0') {
   const txt = {
     path: '/mcp',
     transport: 'streamable-http',
     version: VERSION,
     auth: 'bearer',
   };
+  const endpoint = {
+    host: serviceHost('mcp', hostname), protocol: 'tcp', port, txt,
+    disableIPv6: net.isIPv4(bindAddress),
+  };
   return [
-    { name: `${SERVICE_NAME} Monitor (${hostname})`, type: 'sysmon', protocol: 'tcp', port, txt },
-    { name: `${SERVICE_NAME} MCP (${hostname})`, type: 'mcp', protocol: 'tcp', port, txt },
+    { name: `${SERVICE_NAME} Monitor (${hostname})`, type: 'sysmon', ...endpoint },
+    { name: `${SERVICE_NAME} MCP (${hostname})`, type: 'mcp', ...endpoint },
   ];
 }
 
@@ -42,11 +45,11 @@ class MdnsAdvertiser {
 
   active() { return !!this.bonjour && !this.error; }
 
-  start({ port, hostname }) {
+  start({ port, hostname, bindAddress }) {
     if (this.bonjour || !port) return;
     try {
       this.bonjour = this.bonjourFactory();
-      this.services = serviceConfigs(port, hostname).map((config) => {
+      this.services = serviceConfigs(port, hostname, bindAddress).map((config) => {
         const service = this.bonjour.publish(config);
         // A publication failure (probe conflict, socket error) can surface
         // asynchronously per service; report it truthfully and clean up.
