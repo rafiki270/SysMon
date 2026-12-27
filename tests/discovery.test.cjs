@@ -4,7 +4,10 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { endpointUrl, serviceEndpoint, networkPolicy } = require('../app/dashboard-discovery.cjs');
+const { Service } = require('bonjour-service');
+const { dashboardConfig, endpointUrl, serviceEndpoint, networkPolicy } = require('../app/dashboard-discovery.cjs');
+const { serviceConfigs } = require('../app/mcp/mdns.cjs');
+const { serviceHost } = require('../app/mdns-host.cjs');
 const { DesktopDashboard } = require('../app/desktop-dashboard.cjs');
 
 const id = 'server_' + 'a'.repeat(36);
@@ -13,6 +16,39 @@ const advertised = {
   name: 'SysMon · dictator', host: 'dictator.local', port: 7740,
   txt: { v: '1', id, ip: '192.168.1.229', pin },
 };
+
+test('Bonjour publishes address records only for SysMon, even on a multi-interface Mac', t => {
+  t.mock.method(os, 'hostname', () => 'dictator.local');
+  t.mock.method(os, 'networkInterfaces', () => ({
+    en0: [{ family: 'IPv4', address: advertised.txt.ip, mac: '02:00:00:00:00:01' }],
+    llw0: [{ family: 'IPv6', address: 'fe80::2', mac: '02:00:00:00:00:02' }],
+  }));
+  const server = serviceEndpoint(advertised);
+  const board = dashboardConfig(server);
+  assert.deepEqual(serviceEndpoint(board), server);
+  for (const config of [board, ...serviceConfigs(7738)]) {
+    // Generate the actual SRV and address records without opening a multicast socket.
+    const records = new Service(config).records();
+    const target = config === board ? 'sysmon-board-dictator.local' : 'sysmon-mcp-dictator.local';
+    assert.equal(records.find(r => r.type === 'SRV').data.target, target);
+    const addresses = records.filter(r => r.type === 'A' || r.type === 'AAAA');
+    assert.deepEqual(addresses.map(r => [r.name, r.data]), [[target, advertised.txt.ip]]);
+  }
+  const [dualStack] = serviceConfigs(7738, 'dictator.local', '::');
+  const ipv6 = new Service(dualStack).records().find(r => r.type === 'AAAA');
+  assert.equal(ipv6.name, 'sysmon-mcp-dictator.local');
+});
+
+test('SysMon targets use stable, distinct DNS labels for short, qualified and long hostnames', () => {
+  const host = name => serviceHost('board', name);
+  assert.equal(host('Dictator.LOCAL.'), host('dictator'));
+  assert.notEqual(host('dictator'), host('minis'));
+  const long = 'x'.repeat(60);
+  assert.notEqual(host(long + 'a'), host(long + 'b'));
+  for (const name of [long, 'a.b.example', 'Mac mini', 'ü', 'x']) {
+    assert.match(host(name), /^[a-z0-9-]{1,63}\.local$/);
+  }
+});
 
 test('the dashboard advertises HTTPS by IP and requires explicit network access', () => {
   const server = serviceEndpoint(advertised);
