@@ -29,6 +29,28 @@ test('daemon sample produces truthful metric shape without fabricating cpu', asy
   assert.ok(s2.sampledAt >= s.sampledAt);
 });
 
+test('VRAM comes back after a failed nvidia-smi probe', { skip: process.platform === 'win32' }, async () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sysmon-smi-'));
+  const oldPath = process.env.PATH;
+  const smi = path.join(dir, 'nvidia-smi');
+  try {
+    fs.writeFileSync(smi, '#!/bin/sh\nexit 9\n', { mode: 0o755 });
+    process.env.PATH = `${dir}${path.delimiter}${oldPath}`;
+    const d = new Daemon();
+    assert.strictEqual((await d.gpu()).vram, null);
+    fs.writeFileSync(smi, '#!/bin/sh\necho "5, 12288, 24576"\n', { mode: 0o755 });
+    for (let i = 0; i < 11; i++) assert.strictEqual((await d.gpu()).vram, null);
+    const g = await d.gpu();
+    assert.strictEqual(g.vram, 50);
+    assert.strictEqual(g.vramTotal, 24);
+  } finally {
+    process.env.PATH = oldPath;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('history ring trims to 60s window', async () => {
   const d = new Daemon({ interval: 100, historyMs: 60000 });
   const old = Date.now() - 120000;

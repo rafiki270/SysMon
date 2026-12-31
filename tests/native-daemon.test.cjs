@@ -111,3 +111,56 @@ test('native C daemon serves health, WebSocket metrics, and Origin security chec
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+// Windows searches the daemon's own directory first, so a stand-in nvidia-smi.exe can sit beside it.
+test('native Windows daemon recovers VRAM after nvidia-smi fails', { skip: process.platform !== 'win32' }, async (t) => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sysmon-native-smi-'));
+  let child = null;
+  let conn = null;
+  try {
+    const built = compileNative(tmpDir);
+    if (!built) { t.skip('no C compiler available on test worker'); return; }
+    const ready = path.join(tmpDir, 'ready');
+    const src = path.join(tmpDir, 'smi.c');
+    fs.writeFileSync(src, `#include <stdio.h>
+#include <stdlib.h>
+int main(void) {
+  FILE *f = fopen(getenv("FAKE_SMI_READY"), "r");
+  if (!f) return 9;
+  puts("5, 12288, 24576");
+  return 0;
+}
+`);
+    const r = spawnSync(built.cc, [src, '-o', path.join(tmpDir, 'nvidia-smi.exe')], { encoding: 'utf8', windowsHide: true });
+    assert.strictEqual(r.status, 0, r.stderr);
+
+    const port = 17402;
+    child = spawn(built.bin, [], {
+      env: { ...process.env, SYSMON_DAEMON_PORT: String(port), SYSMON_DAEMON_INTERVAL: '250', FAKE_SMI_READY: ready },
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('native daemon startup timeout')), 8000);
+      child.stdout.on('data', (d) => {
+        if (d.toString().includes('listening on 127.0.0.1')) { clearTimeout(timer); resolve(); }
+      });
+      child.once('exit', (code) => { clearTimeout(timer); reject(new Error(`exited ${code}`)); });
+    });
+    conn = await ws.connect({ port });
+    const next = () => new Promise((resolve) => conn.once('message', (m) => resolve(JSON.parse(m))));
+    assert.strictEqual((await next()).vram, null);
+    fs.writeFileSync(ready, '');
+    let last;
+    for (let i = 0; i < 40; i++) { last = await next(); if (last.vram !== null) break; }
+    assert.strictEqual(last.vram, 50);
+    assert.strictEqual(last.vramTotal, 24);
+  } finally {
+    if (conn) conn.close();
+    if (child && child.exitCode === null) {
+      child.kill();
+      await new Promise((r) => child.once('exit', r));
+    }
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
