@@ -8,16 +8,20 @@ inputs = ["app", "daemon", "tests", "package.json", "package-lock.json"]
 cpu = 2
 memory = "2GiB"
 timeout = "15m"
+caches = [{ name = "npm-cache", path = ".npm-cache", scope = "project" }]
 steps = [
   { name = "install", run = "npm ci --no-audit --no-fund" },
   { name = "test", needs = ["install"], run = "npm test" },
 ]
 
+[recipes.desktop.env]
+npm_config_cache = ".npm-cache"
+
 [recipes.daemon-linux]
 hosts = ["linux"]
 inputs = ["daemon/native/sysmon-daemon.c"]
 cpu = 1
-memory = "1GiB"
+memory = "512MiB"
 timeout = "5m"
 artifacts = ["daemon/native/sysmon-daemon-linux-x64"]
 run = ["cc", "-Os", "-static", "-s", "-Wall", "-Wextra", "daemon/native/sysmon-daemon.c", "-o", "daemon/native/sysmon-daemon-linux-x64", "-lm"]
@@ -26,7 +30,7 @@ run = ["cc", "-Os", "-static", "-s", "-Wall", "-Wextra", "daemon/native/sysmon-d
 hosts = ["windows"]
 inputs = ["daemon/native/sysmon-daemon.c", "daemon/build-windows.ps1"]
 cpu = 1
-memory = "1GiB"
+memory = "512MiB"
 timeout = "5m"
 artifacts = ["daemon/native/sysmon-daemon.exe"]
 run = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "daemon/build-windows.ps1"]
@@ -35,7 +39,7 @@ run = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "daemo
 hosts = ["macos"]
 inputs = ["daemon/native/sysmon-daemon.c"]
 cpu = 1
-memory = "1GiB"
+memory = "512MiB"
 timeout = "5m"
 artifacts = ["daemon/native/sysmon-daemon-macos"]
 run = ["sh", "-c", "cc -Os -Wall -Wextra daemon/native/sysmon-daemon.c -o daemon/native/sysmon-daemon-macos -framework IOKit -framework CoreFoundation && strip -x daemon/native/sysmon-daemon-macos"]
@@ -47,11 +51,18 @@ inputs = ["mobile", "scripts/flutter.cjs"]
 cpu = 2
 memory = "3GiB"
 timeout = "15m"
+caches = [
+  { name = "flutter-sdk", path = "mobile/.dart_tool/sysmon-flutter", scope = "project" },
+  { name = "pub-cache", path = "mobile/.pub-cache", scope = "project" },
+]
 steps = [
   { name = "packages", run = ["node", "scripts/flutter.cjs", "pub", "get", "--enforce-lockfile"] },
   { name = "analyze", needs = ["packages"], run = ["node", "scripts/flutter.cjs", "analyze", "--no-pub"] },
   { name = "test", needs = ["packages"], run = ["node", "scripts/flutter.cjs", "test", "--no-pub"] },
 ]
+
+[recipes.flutter.env]
+PUB_CACHE = "mobile/.pub-cache"
 
 [recipes.android]
 hosts = ["any"]
@@ -61,8 +72,17 @@ cpu = 3
 memory = "6GiB"
 disk = "10GiB"
 timeout = "35m"
+caches = [
+  { name = "flutter-sdk", path = "mobile/.dart_tool/sysmon-flutter", scope = "project" },
+  { name = "pub-cache", path = "mobile/.pub-cache", scope = "project" },
+  { name = "gradle-cache", path = "mobile/.gradle-cache", scope = "project" },
+]
 artifacts = ["mobile/build/app/outputs/flutter-apk/app-debug.apk"]
 run = ["node", "scripts/flutter.cjs", "build", "apk", "--debug"]
+
+[recipes.android.env]
+PUB_CACHE = "mobile/.pub-cache"
+GRADLE_USER_HOME = "mobile/.gradle-cache"
 
 [recipes.iphone]
 hosts = ["macos"]
@@ -72,8 +92,15 @@ cpu = 3
 memory = "6GiB"
 disk = "12GiB"
 timeout = "35m"
+caches = [
+  { name = "flutter-sdk", path = "mobile/.dart_tool/sysmon-flutter", scope = "project" },
+  { name = "pub-cache", path = "mobile/.pub-cache", scope = "project" },
+]
 artifacts = ["mobile/SysMon-iphoneos-unsigned.zip"]
 steps = [
   { name = "build", run = ["node", "scripts/flutter.cjs", "build", "ios", "--release", "--no-codesign"] },
   { name = "archive", cwd = "mobile", needs = ["build"], run = ["ditto", "-c", "-k", "--keepParent", "build/ios/iphoneos/Runner.app", "SysMon-iphoneos-unsigned.zip"] },
 ]
+
+[recipes.iphone.env]
+PUB_CACHE = "mobile/.pub-cache"
