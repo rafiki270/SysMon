@@ -127,6 +127,10 @@ function disk() {
   } catch { return { total: null, free: null }; }
 }
 
+// A failed nvidia-smi probe (driver still loading, GPU reset) is retried after
+// this many samples: 30 s at the default interval.
+const NVIDIA_RETRY_SAMPLES = 12;
+
 class Daemon {
   constructor({ interval = INTERVAL, historyMs = HISTORY_MS, readAccounts } = {}) {
     this.interval = interval;
@@ -137,17 +141,18 @@ class Daemon {
     this.distro = process.platform === 'linux' ? loadCollector()?.linuxDistro?.() : undefined;
     this.prevCpu = cpuTimes();
     this.prevRc6 = process.platform === 'linux' ? rc6Snapshot() : null;
-    this.hasNvidia = true; // cleared after the first failed probe
+    this.nvidiaSkip = 0; // samples left before nvidia-smi is tried again
     this.timer = null;
     this.stopped = false;
     this.last = null;
   }
   async gpu() {
     const none = { gpu: null, vram: null, vramUsed: null, vramTotal: null };
-    if (this.hasNvidia) {
+    if (this.nvidiaSkip > 0) this.nvidiaSkip--;
+    else {
       const n = parseNvidia(await run('nvidia-smi', ['--query-gpu=utilization.gpu,memory.used,memory.total', '--format=csv,noheader,nounits']));
       if (n) return n;
-      this.hasNvidia = false;
+      this.nvidiaSkip = NVIDIA_RETRY_SAMPLES - 1;
     }
     if (process.platform === 'darwin') return { ...none, gpu: parseIoreg(await run('/usr/sbin/ioreg', ['-r', '-d', '1', '-w', '0', '-c', 'IOAccelerator'])) };
     const rc6 = rc6Snapshot();

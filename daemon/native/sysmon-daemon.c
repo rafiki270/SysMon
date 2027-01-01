@@ -327,7 +327,10 @@ typedef struct {
 } gpu_sample_t;
 
 #if defined(_WIN32) || defined(__linux__)
+/* A failed probe (driver still loading at boot, GPU reset) is retried after this many samples: 30 s by default. */
+#define NVIDIA_RETRY_SAMPLES 12
 static int g_nvidia_state = -1; /* -1 unknown, 0 absent, 1 present */
+static int g_nvidia_skip = 0;   /* samples left before the next attempt */
 static char g_nvidia_path[512];
 
 static int find_nvidia_smi(void) {
@@ -390,7 +393,7 @@ static bool parse_nvidia_csv(const char *out, gpu_sample_t *g) {
   return true;
 }
 
-static bool probe_nvidia(gpu_sample_t *g) {
+static bool run_nvidia_smi(gpu_sample_t *g) {
   if (!find_nvidia_smi()) return false;
   char out[4096];
   size_t out_len = 0;
@@ -414,7 +417,7 @@ static bool probe_nvidia(gpu_sample_t *g) {
   snprintf(cmd, sizeof(cmd), "\"%s\" --query-gpu=utilization.gpu,memory.used,memory.total --format=csv,noheader,nounits", g_nvidia_path);
   BOOL ok = CreateProcessA(NULL, cmd, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi);
   CloseHandle(wpipe);
-  if (!ok) { CloseHandle(rpipe); g_nvidia_state = 0; return false; }
+  if (!ok) { CloseHandle(rpipe); return false; }
   DWORD nread = 0;
   while (out_len + 1 < sizeof(out) && ReadFile(rpipe, out + out_len, (DWORD)(sizeof(out) - 1 - out_len), &nread, NULL) && nread > 0) {
     out_len += nread;
@@ -426,7 +429,7 @@ static bool probe_nvidia(gpu_sample_t *g) {
   GetExitCodeProcess(pi.hProcess, &code);
   CloseHandle(pi.hProcess);
   CloseHandle(pi.hThread);
-  if (code != 0) { g_nvidia_state = 0; return false; }
+  if (code != 0) { return false; }
 #elif defined(__linux__)
   int pfd[2];
   if (pipe(pfd) != 0) return false;
@@ -451,12 +454,19 @@ static bool probe_nvidia(gpu_sample_t *g) {
   close(pfd[0]);
   int status = 0;
   waitpid(pid, &status, 0);
-  if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) { g_nvidia_state = 0; return false; }
+  if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) { return false; }
 #else
   return false;
 #endif
-  if (!parse_nvidia_csv(out, g)) { g_nvidia_state = 0; return false; }
-  return true;
+  return parse_nvidia_csv(out, g);
+}
+
+static bool probe_nvidia(gpu_sample_t *g) {
+  if (g_nvidia_skip > 0) { g_nvidia_skip--; return false; }
+  if (run_nvidia_smi(g)) return true;
+  g_nvidia_state = -1; /* look the binary up again too */
+  g_nvidia_skip = NVIDIA_RETRY_SAMPLES - 1;
+  return false;
 }
 #endif
 
