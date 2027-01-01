@@ -27,6 +27,14 @@ function parseNvidia(out) {
 async function nvidia() { try { return parseNvidia(await command('nvidia-smi', ['--query-gpu=utilization.gpu,memory.used,memory.total', '--format=csv,noheader,nounits'])); } catch { return null; } }
 // macOS: IOAccelerator PerformanceStatistics, busiest accelerator.
 function parseIoreg(out) { const v = [...String(out || '').matchAll(/"Device Utilization %"=(\d+)/g)].map(m => Number(m[1])); return v.length ? pctOrNull(Math.max(...v)) : null; }
+// Apple silicon shares system RAM with the GPU: bytes allocated to it, out of all
+// RAM, in GiB. "Alloc" still counts a loaded but idle AI model; "In use" does not.
+function parseMacVram(out, total) {
+  const m = String(out || '').match(/"Alloc system memory"=(\d+)/);
+  if (!m || !(total > 0)) return null;
+  const used = Number(m[1]);
+  return { vram: pctOrNull(100 * used / total), vramUsed: used / 2 ** 30, vramTotal: total / 2 ** 30 };
+}
 const drmCards = () => { try { return fs.readdirSync('/sys/class/drm').filter(x => /^card\d+$/.test(x)); } catch { return []; } };
 // Intel on Linux: share of time the GPU spent out of its RC6 idle state.
 function rc6Snapshot() {
@@ -55,7 +63,7 @@ function linuxDistro(read = fs.readFileSync) {
 async function machine() {
   const linux = os.platform() === 'linux';
   const a = cpuSnapshot(), ga = linux ? rc6Snapshot() : null; const nv = nvidia(); await delay(1000); const b = cpuSnapshot(), gb = linux ? rc6Snapshot() : null;
-  let gpu = null;
+  let gpu = null, vram = null;
   const cpu = b.total > a.total ? 100 * (1 - (b.idle - a.idle) / (b.total - a.total)) : null;
   let memTotal = os.totalmem(), memUsed = memTotal - os.freemem(), diskTotal = null, diskFree = null, topProc = null, topPct = null;
   if (os.platform() === 'win32') {
@@ -69,15 +77,15 @@ async function machine() {
       const vm = await command('/usr/bin/vm_stat', []); const page = Number(vm.match(/page size of (\d+)/)?.[1] || 4096);
       const pages = label => Number(vm.match(new RegExp(label + ':\\s+(\\d+)'))?.[1] || 0);
       memUsed = (pages('Pages active') + pages('Pages wired down') + pages('Pages occupied by compressor')) * page;
-      try { gpu = parseIoreg(await command('/usr/sbin/ioreg', ['-r', '-d', '1', '-w', '0', '-c', 'IOAccelerator'])); } catch {}
+      try { const out = await command('/usr/sbin/ioreg', ['-r', '-d', '1', '-w', '0', '-c', 'IOAccelerator']); gpu = parseIoreg(out); vram = parseMacVram(out, memTotal); } catch {}
     }
     if (linux) gpu = sysfsBusy() ?? rc6Busy(ga, gb);
     const procs = (await command('/bin/ps', ['-A', '-o', 'pcpu=,comm='])).split('\n').map(x => x.trim().match(/^([\d.]+)\s+(.+)$/)).filter(Boolean).sort((x, y) => Number(y[1]) - Number(x[1]));
     if (procs[0]) { topProc = path.basename(procs[0][2]); topPct = Number(procs[0][1]); }
   }
-  // A discrete NVIDIA card is the GPU that matters, and the only one reporting VRAM.
-  const n = await nv; if (n) gpu = n.gpu;
-  return { hostname: os.hostname(), distro: linux ? linuxDistro() : undefined, os: os.platform() === 'win32' ? 'WINDOWS' : os.platform() === 'darwin' ? 'MAC' : 'LINUX', cores: os.cpus().length, cpu, gpu, vram: n ? n.vram : null, vramUsed: n ? n.vramUsed : null, vramTotal: n ? n.vramTotal : null, mem: 100 * memUsed / memTotal, memUsed: memUsed / 1e9, memTotal: memTotal / 1e9, disk: diskTotal ? 100 * (diskTotal - diskFree) / diskTotal : null, diskFree: diskFree == null ? null : diskFree / 1e9, uptime: os.uptime(), load: os.platform() === 'win32' ? null : os.loadavg()[0], topProc, topPct, sampledAt: Date.now() };
+  // A discrete NVIDIA card is the GPU that matters.
+  const n = await nv; if (n) { gpu = n.gpu; vram = n; }
+  return { hostname: os.hostname(), distro: linux ? linuxDistro() : undefined, os: os.platform() === 'win32' ? 'WINDOWS' : os.platform() === 'darwin' ? 'MAC' : 'LINUX', cores: os.cpus().length, cpu, gpu, vram: vram?.vram ?? null, vramUsed: vram?.vramUsed ?? null, vramTotal: vram?.vramTotal ?? null, mem: 100 * memUsed / memTotal, memUsed: memUsed / 1e9, memTotal: memTotal / 1e9, disk: diskTotal ? 100 * (diskTotal - diskFree) / diskTotal : null, diskFree: diskFree == null ? null : diskFree / 1e9, uptime: os.uptime(), load: os.platform() === 'win32' ? null : os.loadavg()[0], topProc, topPct, sampledAt: Date.now() };
 }
 
 async function fetchJson(url, token, headers = {}) {
@@ -678,7 +686,7 @@ async function run(mode) {
 
 module.exports = {
   machine, accounts, run, linuxDistro,
-  parseNvidia, parseIoreg, rc6Busy,
+  parseNvidia, parseIoreg, parseMacVram, rc6Busy,
   kimiWindows, codexWindows, claudeUsageWindows, grokWindows, antigravitySummaryWindows, antigravityModelWindows, glmWindows, museWindows, decodeGoKeyring,
   codex, claude, claudeCli, claudeOauth, grok, antigravity, kimi, glm, muse,
 };

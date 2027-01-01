@@ -754,12 +754,36 @@ static bool sample_darwin_mem(double *used_out, double *total_out) {
   return true;
 }
 
+static bool cf_number(CFTypeRef val, double *out) {
+  return val && CFGetTypeID(val) == CFNumberGetTypeID() && CFNumberGetValue((CFNumberRef)val, kCFNumberDoubleType, out);
+}
+
+/* GPU memory in bytes. Apple silicon shares system RAM, so the total is all of it; "Alloc" still counts a
+ * loaded but idle AI model, which "In use" does not. Discrete cards in Intel Macs report their own VRAM. */
+static bool darwin_gpu_mem(io_registry_entry_t svc, CFDictionaryRef stats, double *used, double *total) {
+  if (cf_number(CFDictionaryGetValue(stats, CFSTR("Alloc system memory")), used)) {
+    uint64_t ram = 0;
+    size_t len = sizeof(ram);
+    if (sysctlbyname("hw.memsize", &ram, &len, NULL, 0) != 0 || !ram) return false;
+    *total = (double)ram;
+    return true;
+  }
+  if (IOObjectConformsTo(svc, "IntelAccelerator")) return false; /* integrated: no memory of its own */
+  if (!cf_number(CFDictionaryGetValue(stats, CFSTR("inUseVidMemoryBytes")), used)) return false;
+  CFTypeRef mb = IORegistryEntrySearchCFProperty(svc, kIOServicePlane, CFSTR("VRAM,totalMB"), kCFAllocatorDefault,
+                                                 kIORegistryIterateRecursively | kIORegistryIterateParents);
+  bool ok = cf_number(mb, total) && *total > 0.0;
+  if (mb) CFRelease(mb);
+  *total *= 1048576.0;
+  return ok;
+}
+
 static void sample_darwin_gpu(gpu_sample_t *g) {
   io_iterator_t iter = IO_OBJECT_NULL;
   CFMutableDictionaryRef match = IOServiceMatching("IOAccelerator");
   if (!match) return;
   if (IOServiceGetMatchingServices(MACH_PORT_NULL, match, &iter) != KERN_SUCCESS) return;
-  double max_u = -1.0;
+  double max_u = -1.0, sum_used = 0.0, sum_total = 0.0;
   io_registry_entry_t svc;
   while ((svc = IOIteratorNext(iter)) != IO_OBJECT_NULL) {
     CFTypeRef props = IORegistryEntryCreateCFProperty(svc, CFSTR("PerformanceStatistics"), kCFAllocatorDefault, 0);
@@ -773,6 +797,11 @@ static void sample_darwin_gpu(gpu_sample_t *g) {
             if (u > max_u) max_u = u;
           }
         }
+        double used = 0.0, total = 0.0;
+        if (darwin_gpu_mem(svc, (CFDictionaryRef)props, &used, &total)) {
+          sum_used += used;
+          sum_total += total;
+        }
       }
       CFRelease(props);
     }
@@ -782,6 +811,12 @@ static void sample_darwin_gpu(gpu_sample_t *g) {
   if (max_u >= 0.0) {
     g->has_gpu = true;
     g->gpu = max_u;
+  }
+  if (sum_total > 0.0) {
+    g->has_vram = true;
+    g->vram = clamp_pct(100.0 * sum_used / sum_total);
+    g->vram_used = sum_used / 1073741824.0;
+    g->vram_total = sum_total / 1073741824.0;
   }
 }
 
