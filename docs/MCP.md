@@ -51,7 +51,7 @@ Authorization: Bearer <token from the file above>
 Tools (all annotated read-only):
 
 - `get_stats` — complete snapshot: all machines (every metric, raw
-  percentages and GB, GPU utilization and VRAM where reported, 60 s CPU/GPU
+  percentages and GB, GPU utilization and VRAM where reported (on Apple silicon: RAM allocated to the GPU, out of all RAM), 60 s CPU/GPU
   history, sampled/last-success times,
   live/stale/offline state), all accounts (every quota window with resets and
   staleness), `updatedAt`.

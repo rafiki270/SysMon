@@ -92,6 +92,15 @@ function parseIoreg(out) {
   return v.length ? pctOrNull(Math.max(...v)) : null;
 }
 
+// Apple silicon shares system RAM with the GPU: bytes allocated to it, out of all
+// RAM, in GiB. "Alloc" still counts a loaded but idle AI model; "In use" does not.
+function parseMacVram(out, total) {
+  const m = String(out || '').match(/"Alloc system memory"=(\d+)/);
+  if (!m || !(total > 0)) return null;
+  const used = Number(m[1]);
+  return { vram: pctOrNull(100 * used / total), vramUsed: used / 2 ** 30, vramTotal: total / 2 ** 30 };
+}
+
 function drmCards() {
   try { return fs.readdirSync('/sys/class/drm').filter((x) => /^card\d+$/.test(x)); } catch { return []; }
 }
@@ -154,7 +163,10 @@ class Daemon {
       if (n) return n;
       this.nvidiaSkip = NVIDIA_RETRY_SAMPLES - 1;
     }
-    if (process.platform === 'darwin') return { ...none, gpu: parseIoreg(await run('/usr/sbin/ioreg', ['-r', '-d', '1', '-w', '0', '-c', 'IOAccelerator'])) };
+    if (process.platform === 'darwin') {
+      const out = await run('/usr/sbin/ioreg', ['-r', '-d', '1', '-w', '0', '-c', 'IOAccelerator']);
+      return { ...none, gpu: parseIoreg(out), ...parseMacVram(out, os.totalmem()) };
+    }
     const rc6 = rc6Snapshot();
     const busy = sysfsBusy() ?? rc6Busy(this.prevRc6, rc6);
     this.prevRc6 = rc6;
@@ -275,4 +287,4 @@ if (require.main === module) {
   process.on('SIGINT', shutdown);
 }
 
-module.exports = { Daemon, cpuTimes, memory, disk, parseNvidia, parseIoreg, rc6Busy };
+module.exports = { Daemon, cpuTimes, memory, disk, parseNvidia, parseIoreg, parseMacVram, rc6Busy };

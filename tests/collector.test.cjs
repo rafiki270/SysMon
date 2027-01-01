@@ -8,7 +8,7 @@ const { EventEmitter } = require('node:events');
 const {
   machine, accounts, claude, claudeCli, kimi, codex, grok, antigravity, glm, muse,
   kimiWindows, codexWindows, claudeUsageWindows, grokWindows, antigravitySummaryWindows, antigravityModelWindows, glmWindows, museWindows, decodeGoKeyring,
-  parseNvidia, parseIoreg, rc6Busy, linuxDistro,
+  parseNvidia, parseIoreg, parseMacVram, rc6Busy, linuxDistro,
 } = require('../app/collector.cjs');
 
 test('Linux uses the distribution ID, not its parent or display name', () => {
@@ -326,6 +326,8 @@ test('GPU parsers read real values and never turn missing data into 0', () => {
   assert.strictEqual(parseNvidia(''), null);
   assert.strictEqual(parseIoreg('"PerformanceStatistics" = {"Device Utilization %"=72}'), 72);
   assert.strictEqual(parseIoreg('no accelerators'), null);
+  assert.deepStrictEqual(parseMacVram('{"Alloc system memory"=4294967296,"In use system memory"=290570240}', 16 * 2 ** 30), { vram: 25, vramUsed: 4, vramTotal: 16 });
+  assert.strictEqual(parseMacVram('{"inUseVidMemoryBytes"=0}', 16 * 2 ** 30), null);
   assert.strictEqual(rc6Busy({ at: 1000, ms: 500 }, { at: 2000, ms: 1000 }), 50);
   assert.strictEqual(rc6Busy(null, { at: 2000, ms: 1000 }), null);
 });

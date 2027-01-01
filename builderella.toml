@@ -38,7 +38,7 @@ cpu = 1
 memory = "1GiB"
 timeout = "5m"
 artifacts = ["daemon/native/sysmon-daemon-macos"]
-run = ["sh", "-c", "cc -Os -Wall -Wextra daemon/native/sysmon-daemon.c -o daemon/native/sysmon-daemon-macos -framework IOKit -framework CoreFoundation && strip -x daemon/native/sysmon-daemon-macos"]
+run = ["sh", "-c", "cc -Os -Wall -Wextra -arch arm64 -arch x86_64 -mmacosx-version-min=12.0 daemon/native/sysmon-daemon.c -o daemon/native/sysmon-daemon-macos -framework IOKit -framework CoreFoundation && strip -x daemon/native/sysmon-daemon-macos"]
 
 [recipes.flutter]
 hosts = ["any"]

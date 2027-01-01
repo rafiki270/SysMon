@@ -95,6 +95,10 @@ test('native C daemon serves health, WebSocket metrics, and Origin security chec
       assert.ok(first.uptime >= 0);
       assert.ok(Array.isArray(first.history) && first.history.length >= 1);
       assert.ok('vram' in first && 'gpu' in first);
+      if (process.platform === 'darwin' && process.arch === 'arm64' && first.gpu !== null) {
+        assert.ok(first.vramUsed > 0 && first.vramUsed <= first.vramTotal);
+        assert.strictEqual(first.vramTotal, os.totalmem() / 2 ** 30);
+      }
 
       const second = JSON.parse(await new Promise((r) => conn.once('message', r)));
       assert.strictEqual(second.type, 'metrics');
