@@ -8,7 +8,14 @@ const version = '3.44.6';
 const revision = 'ee80f08bbf97172ec030b8751ceab557177a34a6';
 const windows = process.platform === 'win32';
 const binary = windows ? 'flutter.bat' : 'flutter';
+const root = path.resolve(__dirname, '..');
 const mobile = path.resolve(__dirname, '../mobile');
+
+for (const key of ['PUB_CACHE', 'GRADLE_USER_HOME']) {
+  if (process.env[key] && !path.isAbsolute(process.env[key])) {
+    process.env[key] = path.resolve(root, process.env[key]);
+  }
+}
 
 function run(command, args, { capture = false, cwd = mobile } = {}) {
   const batch = windows && command.endsWith('.bat');
